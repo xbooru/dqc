@@ -1,0 +1,855 @@
+{
+  "suite": "Lava Own v0.5.1 e2e smoke",
+  "startedAt": "2026-12-29T10:27:35.854Z",
+  "durationMs": 31094,
+  "dist": "C:\\Users\\Chuwi\\Downloads\\dqc\\lava-own\\own-pwa-dist",
+  "base": "http://127.0.0.1:63287/",
+  "browser": "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  "counts": {
+    "scenarios": 18,
+    "scenariosPassed": 18,
+    "checks": 110,
+    "passed": 110,
+    "failed": 0
+  },
+  "screenshots": [
+    "screens/read.png",
+    "screens/editor.png",
+    "screens/more.png",
+    "screens/drawer.png",
+    "screens/search.png",
+    "screens/desktop-read.png",
+    "screens/drawer-menu.png",
+    "screens/folder-menu.png",
+    "screens/tree.png",
+    "screens/chips.png",
+    "screens/read-video.png",
+    "screens/editor-attachments.png"
+  ],
+  "scenarios": [
+    {
+      "id": "01",
+      "title": "Первая загрузка",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 1197,
+      "checks": 8,
+      "passedChecks": 8
+    },
+    {
+      "id": "02",
+      "title": "Создание, автосохранение, reload",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 1424,
+      "checks": 5,
+      "passedChecks": 5
+    },
+    {
+      "id": "03",
+      "title": "Ещё: режим, правка, удаление",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 2790,
+      "checks": 9,
+      "passedChecks": 9
+    },
+    {
+      "id": "04",
+      "title": "Drawer: список, категории, закрытие",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 1745,
+      "checks": 9,
+      "passedChecks": 9
+    },
+    {
+      "id": "05",
+      "title": "Поиск: посимвольный ввод, clear, входы",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 1893,
+      "checks": 8,
+      "passedChecks": 8
+    },
+    {
+      "id": "06",
+      "title": "Markdown и wikilink",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 1529,
+      "checks": 4,
+      "passedChecks": 4
+    },
+    {
+      "id": "07",
+      "title": "Service worker и офлайн",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 1108,
+      "checks": 4,
+      "passedChecks": 4
+    },
+    {
+      "id": "08",
+      "title": "Desktop: чтение",
+      "viewport": "1440×900",
+      "ok": true,
+      "elapsedMs": 474,
+      "checks": 4,
+      "passedChecks": 4
+    },
+    {
+      "id": "09",
+      "title": "Desktop: создание, «Ещё», поиск",
+      "viewport": "1440×900",
+      "ok": true,
+      "elapsedMs": 1654,
+      "checks": 4,
+      "passedChecks": 4
+    },
+    {
+      "id": "10",
+      "title": "Дерево: папки, вложенность, создание, reload",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 2945,
+      "checks": 12,
+      "passedChecks": 12
+    },
+    {
+      "id": "11",
+      "title": "Корень: меню drawer, новые заметки и коллизии",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 1393,
+      "checks": 3,
+      "passedChecks": 3
+    },
+    {
+      "id": "12",
+      "title": "Заметка: переименовать и переместить",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 1527,
+      "checks": 5,
+      "passedChecks": 5
+    },
+    {
+      "id": "13",
+      "title": "Папка: переименовать и переместить",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 1623,
+      "checks": 5,
+      "passedChecks": 5
+    },
+    {
+      "id": "14",
+      "title": "Удаление папок: пустая и непустая",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 2198,
+      "checks": 5,
+      "passedChecks": 5
+    },
+    {
+      "id": "15",
+      "title": "Удаление папки с последней заметкой → пусто",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 1288,
+      "checks": 5,
+      "passedChecks": 5
+    },
+    {
+      "id": "16",
+      "title": "FAB «+»: плашки Заметка/Фото/Видео/Файл",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 1350,
+      "checks": 6,
+      "passedChecks": 6
+    },
+    {
+      "id": "17",
+      "title": "Вложения: v1→v2, видео из чтения, reload, повтор, Видео",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 1944,
+      "checks": 7,
+      "passedChecks": 7
+    },
+    {
+      "id": "18",
+      "title": "Вложения в редакторе: #attach фото, Файл, повтор, reload",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 1666,
+      "checks": 7,
+      "passedChecks": 7
+    }
+  ],
+  "checks": [
+    {
+      "scenario": "01 Первая загрузка",
+      "step": "старт сразу в чтении: #app .reader, без #body, заголовок и текст welcome",
+      "ok": true,
+      "detail": "h1=\"Добро пожаловать\""
+    },
+    {
+      "scenario": "01 Первая загрузка",
+      "step": "компоновка v0.3: сверху #menu/#more, снизу .dock, счётчик «1» не кнопка, фиолетовый #new",
+      "ok": true,
+      "detail": "menu,more / dock + SPAN 1 / #new rgb(152,115,247)"
+    },
+    {
+      "scenario": "01 Первая загрузка",
+      "step": "светлая тема: фон body rgb(255, 255, 255)",
+      "ok": true,
+      "detail": "rgb(255, 255, 255)"
+    },
+    {
+      "scenario": "01 Первая загрузка",
+      "step": "SVG-иконки .ic на месте и видимы",
+      "ok": true,
+      "detail": "4 кнопки с .ic, всего svg.ic=4"
+    },
+    {
+      "scenario": "01 Первая загрузка",
+      "step": "390px: нет горизонтального скролла",
+      "ok": true,
+      "detail": "scrollWidth=390 ≤ 390"
+    },
+    {
+      "scenario": "01 Первая загрузка",
+      "step": "manifest.webmanifest → HTTP 200",
+      "ok": true,
+      "detail": "200 · GET /manifest.webmanifest"
+    },
+    {
+      "scenario": "01 Первая загрузка",
+      "step": "скриншот read.png",
+      "ok": true,
+      "detail": "screens/read.png"
+    },
+    {
+      "scenario": "01 Первая загрузка",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "02 Создание, автосохранение, reload",
+      "step": "#new → #new-note → редактор: #title/#body/#status/#save/#attach; шапка menu/attach/save/more",
+      "ok": true,
+      "detail": "title/body/status/save/attach; шапка menu,attach,save,more"
+    },
+    {
+      "scenario": "02 Создание, автосохранение, reload",
+      "step": "ввод уникальных title/body (zephyr8kb8ry) → статус «Сохранено» (IndexedDB)",
+      "ok": true,
+      "detail": "«Сохранено локально» · zephyr8kb8ry"
+    },
+    {
+      "scenario": "02 Создание, автосохранение, reload",
+      "step": "скриншот editor.png",
+      "ok": true,
+      "detail": "screens/editor.png"
+    },
+    {
+      "scenario": "02 Создание, автосохранение, reload",
+      "step": "online reload → снова чтение; заголовок и текст из IndexedDB на месте",
+      "ok": true,
+      "detail": "reload → .reader: H1 и текст совпали"
+    },
+    {
+      "scenario": "02 Создание, автосохранение, reload",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "03 Ещё: режим, правка, удаление",
+      "step": "подготовка: welcome + две новые заметки через UI; перейти в чтение B",
+      "ok": true,
+      "detail": "alf-8kb8ry, bet-8kb8ry"
+    },
+    {
+      "scenario": "03 Ещё: режим, правка, удаление",
+      "step": "#more → #more-menu: 5 .menu-row в порядке v0.4; #mode «Редактировать»; #delete.danger",
+      "ok": true,
+      "detail": "Редактировать | Переименовать · Переместить · Найти | Удалить файл (.danger)"
+    },
+    {
+      "scenario": "03 Ещё: режим, правка, удаление",
+      "step": "скриншот more.png",
+      "ok": true,
+      "detail": "screens/more.png"
+    },
+    {
+      "scenario": "03 Ещё: режим, правка, удаление",
+      "step": "#more → #mode открывает редактор; там #mode = «Чтение»; Escape закрывает меню",
+      "ok": true,
+      "detail": "редактор B открыт; label «Чтение»; Escape закрывает «Ещё»"
+    },
+    {
+      "scenario": "03 Ещё: режим, правка, удаление",
+      "step": "правка текста → #more → #mode (сохраняет) → чтение с обновлённым текстом",
+      "ok": true,
+      "detail": "сохранено при переключении (до клика: Сохраняю…)"
+    },
+    {
+      "scenario": "03 Ещё: режим, правка, удаление",
+      "step": "#delete → confirm cancel: B и её текст остаются, переживают reload",
+      "ok": true,
+      "detail": "cancel: B осталась и пережила reload"
+    },
+    {
+      "scenario": "03 Ещё: режим, правка, удаление",
+      "step": "#delete → confirm accept: B исчезает (в т.ч. после reload), открывается свежайшая A",
+      "ok": true,
+      "detail": "B удалена (и после reload); открыта A; осталось 2"
+    },
+    {
+      "scenario": "03 Ещё: режим, правка, удаление",
+      "step": "удалить A, затем welcome → .empty-vault с #new, счётчик 0",
+      "ok": true,
+      "detail": "A → welcome → .empty-vault + #new (0 вкладок)"
+    },
+    {
+      "scenario": "03 Ещё: режим, правка, удаление",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "04 Drawer: список, категории, закрытие",
+      "step": "подготовка: вторая заметка и #menu → #drawer.drawer.on + #scrim, .drawer-title = Lava",
+      "ok": true,
+      "detail": ".drawer.drawer.on + #scrim, заголовок Lava"
+    },
+    {
+      "scenario": "04 Drawer: список, категории, закрытие",
+      "step": "#drawer-list .note[data-path]: 2 заметки, ровно одна активная .on с aria-current",
+      "ok": true,
+      "detail": "Добро пожаловать | список-8kb8ry"
+    },
+    {
+      "scenario": "04 Drawer: список, категории, закрытие",
+      "step": "скриншот drawer.png",
+      "ok": true,
+      "detail": "screens/drawer.png"
+    },
+    {
+      "scenario": "04 Drawer: список, категории, закрытие",
+      "step": "#kind-toggle → .kind-menu из 4 .kind; Аудио → .drawer-empty; назад в Заметки → 2 заметки",
+      "ok": true,
+      "detail": "notes/audio/images/videos → Аудио пусто → Заметки снова 2"
+    },
+    {
+      "scenario": "04 Drawer: список, категории, закрытие",
+      "step": "выбор заметки в #drawer-list → чтение выбранной, drawer закрыт, .on переехал",
+      "ok": true,
+      "detail": "открыта выбранная; активная .on обновилась"
+    },
+    {
+      "scenario": "04 Drawer: список, категории, закрытие",
+      "step": "drawer закрывается Escape (без #drawer и #scrim)",
+      "ok": true,
+      "detail": "Escape → закрыт"
+    },
+    {
+      "scenario": "04 Drawer: список, категории, закрытие",
+      "step": "drawer закрывается кликом по видимой части #scrim",
+      "ok": true,
+      "detail": "клик по #scrim правее drawer → закрыт"
+    },
+    {
+      "scenario": "04 Drawer: список, категории, закрытие",
+      "step": "#drawer-search → #search-screen (drawer закрыт); #search-close → чтение",
+      "ok": true,
+      "detail": "#drawer-search → #search-screen → #search-close → .reader"
+    },
+    {
+      "scenario": "04 Drawer: список, категории, закрытие",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "05 Поиск: посимвольный ввод, clear, входы",
+      "step": "подготовка: заметка с уникальным словом; #search-open → #search-screen, поле пустое, 2 результата",
+      "ok": true,
+      "detail": "поле пустое, 2 заметки, #search-clear скрыт"
+    },
+    {
+      "scenario": "05 Поиск: посимвольный ввод, clear, входы",
+      "step": "pressSequentially: посимвольный ввод сохраняет все символы; фильтр → ровно 1 результат",
+      "ok": true,
+      "detail": "12 символов → 1 результат «zephyr8kb8ry»"
+    },
+    {
+      "scenario": "05 Поиск: посимвольный ввод, clear, входы",
+      "step": "скриншот search.png",
+      "ok": true,
+      "detail": "screens/search.png"
+    },
+    {
+      "scenario": "05 Поиск: посимвольный ввод, clear, входы",
+      "step": "#search-clear очищает поле и фильтр: снова 2 результата, #search-clear скрыт",
+      "ok": true,
+      "detail": "clear: поле пустое → 2 заметки, кнопка скрыта"
+    },
+    {
+      "scenario": "05 Поиск: посимвольный ввод, clear, входы",
+      "step": "клик по .search-result → заметка открывается в чтении, #search-screen закрыт",
+      "ok": true,
+      "detail": "поиск → чтение найденной заметки"
+    },
+    {
+      "scenario": "05 Поиск: посимвольный ввод, clear, входы",
+      "step": "нет совпадений → #search-empty; #search-close закрывает и возвращает чтение",
+      "ok": true,
+      "detail": "#search-empty; #search-close → .reader на месте"
+    },
+    {
+      "scenario": "05 Поиск: посимвольный ввод, clear, входы",
+      "step": "#more → #more-search открывает #search-screen; Escape закрывает",
+      "ok": true,
+      "detail": "#more-search → поиск → Escape → чтение"
+    },
+    {
+      "scenario": "05 Поиск: посимвольный ввод, clear, входы",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "06 Markdown и wikilink",
+      "step": "подготовка: две заметки — цель и источник с H1/bold/списком/[[wikilink]]; переход в чтение",
+      "ok": true,
+      "detail": "цель и источник сохранены; включено чтение"
+    },
+    {
+      "scenario": "06 Markdown и wikilink",
+      "step": "Markdown в .reader: H1, <strong>, список <ul><li>",
+      "ok": true,
+      "detail": "H1 + <strong> + 2×<li>"
+    },
+    {
+      "scenario": "06 Markdown и wikilink",
+      "step": ".wikilink — активная <button> на существующую заметку; клик открывает цель",
+      "ok": true,
+      "detail": "клик [[Цель-8kb8ry]] → цель открыта в чтении"
+    },
+    {
+      "scenario": "06 Markdown и wikilink",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "07 Service worker и офлайн",
+      "step": "SW: дождаться controller; в Cache Storage есть оболочка, manifest, JS и CSS",
+      "ok": true,
+      "detail": "controller=sw.js · lava-own-9f35ebb91a27 · 7 URL"
+    },
+    {
+      "scenario": "07 Service worker и офлайн",
+      "step": "создать заметку и сохранить; online reload под SW → она читается, controller на месте",
+      "ok": true,
+      "detail": "online reload: SW контролирует, заметка из IndexedDB читается"
+    },
+    {
+      "scenario": "07 Service worker и офлайн",
+      "step": "setOffline(true) + reload → оболочка из кэша, созданная заметка читается, onLine=false",
+      "ok": true,
+      "detail": "onLine=false, controller есть, H1 и текст на месте"
+    },
+    {
+      "scenario": "07 Service worker и офлайн",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "08 Desktop: чтение",
+      "step": "desktop 1440×900: старт в чтении, .reader и h1 «Добро пожаловать», без #body",
+      "ok": true,
+      "detail": "h1 «Добро пожаловать»"
+    },
+    {
+      "scenario": "08 Desktop: чтение",
+      "step": "desktop: белый фон, .ic, #app ≤ 760px, нет горизонтального скролла",
+      "ok": true,
+      "detail": "bg=white, #app=760px, scrollWidth=1440≤1440, svg.ic=4"
+    },
+    {
+      "scenario": "08 Desktop: чтение",
+      "step": "скриншот desktop-read.png",
+      "ok": true,
+      "detail": "screens/desktop-read.png"
+    },
+    {
+      "scenario": "08 Desktop: чтение",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "09 Desktop: создание, «Ещё», поиск",
+      "step": "desktop: #new → ввод → «Сохранено» → online reload читает заметку",
+      "ok": true,
+      "detail": "desk-8kb8ry"
+    },
+    {
+      "scenario": "09 Desktop: создание, «Ещё», поиск",
+      "step": "desktop: #more-scrim закрывает «Ещё»; #more → #mode открывает редактор",
+      "ok": true,
+      "detail": "#more-scrim → закрыто; #mode → редактор"
+    },
+    {
+      "scenario": "09 Desktop: создание, «Ещё», поиск",
+      "step": "desktop: #more → #more-search → ввод → 1 результат → чтение",
+      "ok": true,
+      "detail": "1 результат → чтение"
+    },
+    {
+      "scenario": "09 Desktop: создание, «Ещё», поиск",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "10 Дерево: папки, вложенность, создание, reload",
+      "step": "подготовка: #menu → #drawer-more → #drawer-menu, два пункта .drawer-menu",
+      "ok": true,
+      "detail": "••• → «Новая папка в корне» / «Новая заметка в корне»"
+    },
+    {
+      "scenario": "10 Дерево: папки, вложенность, создание, reload",
+      "step": "скриншот drawer-menu.png",
+      "ok": true,
+      "detail": "screens/drawer-menu.png"
+    },
+    {
+      "scenario": "10 Дерево: папки, вложенность, создание, reload",
+      "step": "создать пустые папки Projects и Zeta через prompt (default «Новая папка»); порядок по имени",
+      "ok": true,
+      "detail": "Projects → Zeta; обе пустые видны и раскрыты"
+    },
+    {
+      "scenario": "10 Дерево: папки, вложенность, создание, reload",
+      "step": ".row-more[data-folder=Projects] → #folder-menu: 5 пунктов, #folder-delete.danger; скриншот folder-menu.png",
+      "ok": true,
+      "detail": "screens/folder-menu.png"
+    },
+    {
+      "scenario": "10 Дерево: папки, вложенность, создание, reload",
+      "step": "#folder-new-note → редактор Projects/Новая заметка.md; сохранить Alpha → чтение, активная строка --d=1",
+      "ok": true,
+      "detail": "Projects/Новая заметка.md · .on · --d=1"
+    },
+    {
+      "scenario": "10 Дерево: папки, вложенность, создание, reload",
+      "step": "повторно #folder-new-note → Projects/Новая заметка 2.md; Alpha не перезаписана",
+      "ok": true,
+      "detail": "Projects/Новая заметка 2.md ← коллизия; обе сохранены"
+    },
+    {
+      "scenario": "10 Дерево: папки, вложенность, создание, reload",
+      "step": "row-more Projects → #folder-new-folder: prompt «Имя новой папки в «Projects»» → Projects/Sub; сортировка",
+      "ok": true,
+      "detail": "Projects/Sub (--d=1) перед заметками Projects; корень: Projects → Zeta → welcome"
+    },
+    {
+      "scenario": "10 Дерево: папки, вложенность, создание, reload",
+      "step": "row-more Projects/Sub → #folder-new-note → Gamma: активная на глубине 2; скриншот tree.png",
+      "ok": true,
+      "detail": "Projects/Sub/Новая заметка.md · --d=2 · screens/tree.png"
+    },
+    {
+      "scenario": "10 Дерево: папки, вложенность, создание, reload",
+      "step": "свернуть/развернуть Projects; раскрытие хранится в памяти после закрытия drawer",
+      "ok": true,
+      "detail": "collapse → дети скрыты; expand + reopen → дерево раскрыто"
+    },
+    {
+      "scenario": "10 Дерево: папки, вложенность, создание, reload",
+      "step": "категория Аудио фильтрует заметки, папки остаются; возврат Заметки → 4 заметки",
+      "ok": true,
+      "detail": "Аудио: 3 папки / 0 заметок; Заметки: 3 папки / 4 заметки"
+    },
+    {
+      "scenario": "10 Дерево: папки, вложенность, создание, reload",
+      "step": "reload: Gamma читается; 3 папки/4 заметки на месте; Projects и Sub раскрыты, Zeta свёрнута",
+      "ok": true,
+      "detail": "Gamma читается; Projects/Sub open, Zeta closed; заметки и папки из IndexedDB"
+    },
+    {
+      "scenario": "10 Дерево: папки, вложенность, создание, reload",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "11 Корень: меню drawer, новые заметки и коллизии",
+      "step": "#drawer-more → #new-root-note (без prompt) → редактор; сохранить RootOne → Новая заметка.md",
+      "ok": true,
+      "detail": "Новая заметка.md → RootOne; редактор открыт без prompt"
+    },
+    {
+      "scenario": "11 Корень: меню drawer, новые заметки и коллизии",
+      "step": "повторно #new-root-note → Новая заметка 2.md; первая цела; reload сохраняет обе",
+      "ok": true,
+      "detail": "Новая заметка 2.md → RootTwo; обе сохранены после reload"
+    },
+    {
+      "scenario": "11 Корень: меню drawer, новые заметки и коллизии",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "12 Заметка: переименовать и переместить",
+      "step": "подготовка: Work/Новая заметка.md с текстом Old; чтение, drawer",
+      "ok": true,
+      "detail": "Work/Новая заметка.md · Old-8kb8ry"
+    },
+    {
+      "scenario": "12 Заметка: переименовать и переместить",
+      "step": "#more → #rename-note: prompt «Новое имя заметки», default «Новая заметка»; путь и title обновлены, чтение остаётся",
+      "ok": true,
+      "detail": "default=«Новая заметка» → Work/Renamed-8kb8ry.md; .reader h1=«Renamed-8kb8ry»"
+    },
+    {
+      "scenario": "12 Заметка: переименовать и переместить",
+      "step": "#more → #move-note: prompt/default «Work»; переместить в несуществующую Archive/Deep, active читается",
+      "ok": true,
+      "detail": "Archive/Deep/Renamed-8kb8ry.md · Archive/Deep созданы неявно; пустая Work видна"
+    },
+    {
+      "scenario": "12 Заметка: переименовать и переместить",
+      "step": "reload после move: Renamed читается из Archive/Deep; Archive и Deep раскрыты, Work свёрнута",
+      "ok": true,
+      "detail": "Archive/Deep open, Work closed; Renamed активна и читается"
+    },
+    {
+      "scenario": "12 Заметка: переименовать и переместить",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "13 Папка: переименовать и переместить",
+      "step": "подготовка: Work/Sub/Новая заметка.md с активной FolderNote (чтение, drawer)",
+      "ok": true,
+      "detail": "Work/Sub/Новая заметка.md · FolderNote"
+    },
+    {
+      "scenario": "13 Папка: переименовать и переместить",
+      "step": "#folder-rename Work → «Studio»: prompt/default «Work»; activePath и expanded обновлены, чтение остаётся",
+      "ok": true,
+      "detail": "Studio/Sub/Новая заметка.md · Work→Studio; activePath и expanded обновлены; чтение на месте"
+    },
+    {
+      "scenario": "13 Папка: переименовать и переместить",
+      "step": "#folder-move Studio → «Archive»: prompt/default «», путь Archive/Studio/Sub/…; activePath и expanded переехали",
+      "ok": true,
+      "detail": "Archive/Studio/Sub/Новая заметка.md · Archive/Studio/Sub раскрыты; чтение на месте"
+    },
+    {
+      "scenario": "13 Папка: переименовать и переместить",
+      "step": "reload: папки и заметка читаются из Archive/Studio/Sub; все предки раскрыты",
+      "ok": true,
+      "detail": "reload: FolderNote активна; Archive/Studio/Sub раскрыты"
+    },
+    {
+      "scenario": "13 Папка: переименовать и переместить",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "14 Удаление папок: пустая и непустая",
+      "step": "удалить пустую папку: prompt Empty; confirm «Удалить пустую папку «Empty»?» → строка исчезла",
+      "ok": true,
+      "detail": "Empty удалена; confirm без «вместе со всем содержимым»"
+    },
+    {
+      "scenario": "14 Удаление папок: пустая и непустая",
+      "step": "подготовка: корневая Keep + активная Box/Inner/Новая заметка.md (BoxNote)",
+      "ok": true,
+      "detail": "Keep (корень) + Box/Inner/Новая заметка.md · BoxNote-8kb8ry"
+    },
+    {
+      "scenario": "14 Удаление папок: пустая и непустая",
+      "step": "#folder-delete Box: confirm с counts (заметок: 1, подпапок: 1) → Box исчезла, открыта свежайшая Keep",
+      "ok": true,
+      "detail": "Box + Inner + BoxNote удалены; вместо них открыта свежайшая Keep"
+    },
+    {
+      "scenario": "14 Удаление папок: пустая и непустая",
+      "step": "reload после удаления папки: Box/BoxNote не вернулись, Keep читается, осталось 2 заметки",
+      "ok": true,
+      "detail": "reload: Box и BoxNote не вернулись; Keep активна, 2 заметки"
+    },
+    {
+      "scenario": "14 Удаление папок: пустая и непустая",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "15 Удаление папки с последней заметкой → пусто",
+      "step": "подготовка: папка Last с активной заметкой LastNote",
+      "ok": true,
+      "detail": "Last/Новая заметка.md · LastNote"
+    },
+    {
+      "scenario": "15 Удаление папки с последней заметкой → пусто",
+      "step": "удалить welcome-заметку → активной остаётся свежайшая LastNote",
+      "ok": true,
+      "detail": "welcome удалена; открыта LastNote-8kb8ry"
+    },
+    {
+      "scenario": "15 Удаление папки с последней заметкой → пусто",
+      "step": "#folder-delete Last: confirm (заметок: 1, подпапок: 0) → active удалена → .empty-vault с #new",
+      "ok": true,
+      "detail": "Last + LastNote удалены → .empty-vault + #new; 0 вкладок"
+    },
+    {
+      "scenario": "15 Удаление папки с последней заметкой → пусто",
+      "step": "reload из пустого хранилища снова создаёт welcome и открывает чтение",
+      "ok": true,
+      "detail": "после reload пустого vault создан welcome"
+    },
+    {
+      "scenario": "15 Удаление папки с последней заметкой → пусто",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "16 FAB «+»: плашки Заметка/Фото/Видео/Файл",
+      "step": "#new → #new-chips[role=menu]: 4 .new-chip — Заметка/Фото/Видео/Файл, .ic у каждой, стек над FAB",
+      "ok": true,
+      "detail": "role=menu; new-note,new-photo,new-video,new-file; 4 SVG .ic; стек над FAB"
+    },
+    {
+      "scenario": "16 FAB «+»: плашки Заметка/Фото/Видео/Файл",
+      "step": "скриншот chips.png",
+      "ok": true,
+      "detail": "screens/chips.png"
+    },
+    {
+      "scenario": "16 FAB «+»: плашки Заметка/Фото/Видео/Файл",
+      "step": "плашки закрываются #new-scrim, повторным #new и Escape; body.new-menu-open снимается",
+      "ok": true,
+      "detail": "scrim / повторный #new / Escape → закрыто; заметок по-прежнему 1 (welcome)"
+    },
+    {
+      "scenario": "16 FAB «+»: плашки Заметка/Фото/Видео/Файл",
+      "step": "#new → #new-note создаёт заметку и открывает редактор; после сохранения и reload она читается",
+      "ok": true,
+      "detail": "#new-note → редактор → ChipsNote-8kb8ry; reload → чтение"
+    },
+    {
+      "scenario": "16 FAB «+»: плашки Заметка/Фото/Видео/Файл",
+      "step": "#new → #new-photo: accept=image/*,application/octet-stream; фото из чтения → img.embed-media blob: с naturalWidth>0 в текущей заметке",
+      "ok": true,
+      "detail": "accept=image/*,application/octet-stream → img blob: 96×72 в текущей заметке"
+    },
+    {
+      "scenario": "16 FAB «+»: плашки Заметка/Фото/Видео/Файл",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "17 Вложения: v1→v2, видео из чтения, reload, повтор, Видео",
+      "step": "v1→v2: IndexedDB v1 (Legacy.md) → приложение открывает v2, старая заметка читается, store attachments создан",
+      "ok": true,
+      "detail": "v1 vault прочитан; DB version=2, stores=vault,attachments"
+    },
+    {
+      "scenario": "17 Вложения: v1→v2, видео из чтения, reload, повтор, Видео",
+      "step": "#new → #new-video (accept=video/*,application/octet-stream) → setInputFiles clip.mp4: embed в текущей заметке, video с blob: и metadata, Blob в attachments",
+      "ok": true,
+      "detail": "video readyState=4, duration=1.00с, blob:; IDB v2 Blob 1750 Б, заметка та же"
+    },
+    {
+      "scenario": "17 Вложения: v1→v2, видео из чтения, reload, повтор, Видео",
+      "step": "скриншот read-video.png",
+      "ok": true,
+      "detail": "screens/read-video.png"
+    },
+    {
+      "scenario": "17 Вложения: v1→v2, видео из чтения, reload, повтор, Видео",
+      "step": "категория «Видео» показывает Legacy.md; возврат «Заметки»",
+      "ok": true,
+      "detail": "Видео: Legacy.md видна; Заметки возвращены"
+    },
+    {
+      "scenario": "17 Вложения: v1→v2, видео из чтения, reload, повтор, Видео",
+      "step": "reload: Legacy v1 читается; video снова hydrated из IndexedDB, blob:, readyState≥1, duration>0",
+      "ok": true,
+      "detail": "после reload: blob: video, readyState=4, duration=1.00с"
+    },
+    {
+      "scenario": "17 Вложения: v1→v2, видео из чтения, reload, повтор, Видео",
+      "step": "повтор clip.mp4 → attachments/clip-2.mp4: две video-embed с разными blob:, metadata, оба Blob в IDB, заметка одна",
+      "ok": true,
+      "detail": "2 видео: clip.mp4 + clip-2.mp4; уникальные blob: src, metadata, оба Blob в IDB"
+    },
+    {
+      "scenario": "17 Вложения: v1→v2, видео из чтения, reload, повтор, Видео",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "18 Вложения в редакторе: #attach фото, Файл, повтор, reload",
+      "step": "подготовка: #new → #new-note → заметка Media сохранена в редакторе",
+      "ok": true,
+      "detail": "Media-8kb8ry · редактор, сохранено"
+    },
+    {
+      "scenario": "18 Вложения в редакторе: #attach фото, Файл, повтор, reload",
+      "step": "#attach → filechooser → #attach-input (accept video/*,image/*,application/octet-stream) photo.png: #editor-embeds img.embed-media blob:, naturalWidth>0, в body и сохранено",
+      "ok": true,
+      "detail": "img 96×72, blob:, naturalWidth=96; #body и статус сохранены"
+    },
+    {
+      "scenario": "18 Вложения в редакторе: #attach фото, Файл, повтор, reload",
+      "step": "#new → #new-file (accept=*/*) report.txt → .embed-file c href blob: и download; превью в редакторе",
+      "ok": true,
+      "detail": "a.embed-file: blob:, download=report.txt; 2 embed в #editor-embeds"
+    },
+    {
+      "scenario": "18 Вложения в редакторе: #attach фото, Файл, повтор, reload",
+      "step": "повтор photo.png через #attach → attachments/photo-2.png; обе img и три embed, заметки не размножились",
+      "ok": true,
+      "detail": "photo.png + photo-2.png + report.txt; 3 embed; все Blob в IDB v2, заметок 2"
+    },
+    {
+      "scenario": "18 Вложения в редакторе: #attach фото, Файл, повтор, reload",
+      "step": "скриншот editor-attachments.png",
+      "ok": true,
+      "detail": "screens/editor-attachments.png"
+    },
+    {
+      "scenario": "18 Вложения в редакторе: #attach фото, Файл, повтор, reload",
+      "step": "reload: Media читается; в .reader две img blob: и a.embed-file blob:, заметок 2 и активна Media",
+      "ok": true,
+      "detail": "reload → .reader: 2 img blob: + a.embed-file blob:; заметок 2, активна Media"
+    },
+    {
+      "scenario": "18 Вложения в редакторе: #attach фото, Файл, повтор, reload",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    }
+  ]
+}
