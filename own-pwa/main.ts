@@ -38,6 +38,10 @@ const expanded = new Set<string>();
 const embedUrls: string[] = [];
 /** Промис гидратации embed'ов текущего экрана чтения (чтобы доскроллить до нового вложения). */
 let embedDone: Promise<void> = Promise.resolve();
+/** Пути вложений текущего редактора: в textarea их токенов нет, в ядро уходят через composeBody(). */
+let editorEmbeds: string[] = [];
+/** Однократный автофокус #title для только что созданной заметки. */
+let focusTitleOnce = false;
 
 const esc = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]!));
 const plain = (body: string) => body.replace(/^---[\s\S]*?---\s*/u, '').replace(/^#{1,6}\s+/gm, '').replace(/\s+/g, ' ').trim();
@@ -113,13 +117,61 @@ function visibleNotes(): Note[] {
   return kind === 'notes' ? core.list() : core.filter(kind);
 }
 
+/** Уникальные пути вложений из ![[path]] / ![[path|алиас]] в порядке появления. */
+function embedPaths(body: string): string[] {
+  const out: string[] = [];
+  for (const m of body.matchAll(/!\[\[([^\]|\n]+?)(?:\|[^\]\n]+?)?\]\]/g)) {
+    const path = m[1].trim();
+    if (path && !out.includes(path)) out.push(path);
+  }
+  return out;
+}
+
+/** Текст заметки для textarea: без embed-токенов; embed-only строки и лишние пустые строки убираются. */
+function plainBody(body: string): string {
+  const out: string[] = [];
+  for (const line of body.split('\n')) {
+    if (!line.includes('![[')) { out.push(line); continue; }
+    const cleaned = line.replace(/!\[\[[^\]\n]*\]\]/g, '').replace(/[ \t]{2,}/g, ' ').trimEnd();
+    if (!cleaned.trim()) continue;
+    out.push(line.startsWith('![[') ? cleaned.replace(/^[ \t]+/, '') : cleaned);
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\n+$/, '');
+}
+
+/** Тело для ядра: видимый текст + недостающие embed-токены в конец (ручные ![[...]] в тексте не дублируются). */
+function composeBody(text: string, embeds: readonly string[]): string {
+  let out = text;
+  for (const path of embeds) {
+    const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp('!\\[\\[' + escaped + '(?:\\|[^\\]\\n]*)?\\]\\]').test(out)) continue;
+    out = appendEmbed(out, path);
+  }
+  return out;
+}
+
+/** Подпись строки заметки в дереве: сниппет текста без разметки/embed-токенов, иначе «Пустая заметка · дата». */
+function noteSubtitle(note: Note): string {
+  const text = plainBody(note.body).replace(/[#*_`>\[\]()~|]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (text) return text.length > 56 ? `${text.slice(0, 56).trimEnd()}…` : text;
+  const date = new Date(note.updatedAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return `Пустая заметка · ${date}`;
+}
+
+/** Фокус в textarea и курсор в конец текста. */
+function focusBodyEnd(bodyEl: HTMLTextAreaElement): void {
+  bodyEl.focus();
+  const end = bodyEl.value.length;
+  try { bodyEl.setSelectionRange(end, end); } catch { /* ignore */ }
+}
+
 /* ───────────────────────── базовая разметка ───────────────────────── */
 
 function topBarHtml(editing = false): string {
   return `<header class="note-top">
       <button class="icon-btn" id="menu" aria-label="Открыть файлы" title="Файлы">${icons.sidebar}</button>
       <div class="spacer"></div>
-      ${editing ? `<button class="icon-btn" id="attach" aria-label="Добавить вложение" title="Добавить вложение">${icons.paperclip}</button><button class="icon-btn" id="save" aria-label="Сохранить" title="Сохранить">${icons.check}</button>` : ''}
+      ${editing ? `<button class="icon-btn" id="attach" aria-label="Добавить вложение" title="Добавить вложение">${icons.paperclip}</button><button class="icon-btn" id="save" aria-label="Готово" title="Готово">${icons.check}</button>` : ''}
       <button class="icon-btn" id="more" aria-label="Ещё" title="Ещё" aria-haspopup="menu">${icons.dots}</button>
       ${editing ? '' : `<button class="icon-btn" id="edit" aria-label="Редактировать" title="Редактировать">${icons.pencil}</button>`}
     </header>`;
@@ -130,7 +182,7 @@ function dockHtml(tabs: number): string {
       <span class="tab-count" role="img" aria-label="Открыто вкладок: ${tabs}" title="Открыто вкладок: ${tabs}"><span>${tabs}</span></span>
       <button class="dock-search" id="search-open" aria-label="Поиск" title="Поиск">${icons.search}</button>
     </div>
-    <button class="fab" id="new" aria-label="Создать" title="Создать" aria-haspopup="menu">${icons.plus}</button>`;
+    <button class="fab" id="new" aria-label="Создать" title="Создать" aria-haspopup="menu">${newMenuOpen ? icons.x : icons.plus}</button>`;
 }
 
 function bindTop(): void {
@@ -195,12 +247,13 @@ function renderReader(note: Note): void {
 /* ───────────────────────── редактор ───────────────────────── */
 
 function renderEditor(note: Note): void {
+  editorEmbeds = embedPaths(note.body);
   app.innerHTML = `
     ${topBarHtml(true)}
     <main class="editor">
       <input id="title" value="${esc(note.title)}" placeholder="Название" aria-label="Название" enterkeyhint="done" />
       <div class="editor-status"><span class="sub" id="status">Сохранено локально</span></div>
-      <textarea id="body" placeholder="Пиши здесь…" aria-label="Текст заметки">${esc(note.body)}</textarea>
+      <textarea id="body" placeholder="Пиши здесь…" aria-label="Текст заметки">${esc(plainBody(note.body))}</textarea>
       <section class="editor-embeds" id="editor-embeds" aria-label="Вложения в заметке" hidden></section>
     </main>
     <input type="file" id="attach-input" accept="video/*,image/*" hidden />
@@ -214,7 +267,7 @@ function renderEditor(note: Note): void {
   const save = async () => {
     const path = activePath;
     if (!path || !core.get(path)) return;
-    await core.update(path, { title: title.value.trim() || 'Без названия', body: body.value });
+    await core.update(path, { title: title.value.trim() || 'Без названия', body: composeBody(body.value, editorEmbeds) });
     if (!body.isConnected || activePath !== path || reading) return;
     status.textContent = 'Сохранено локально';
     status.className = 'sub ok';
@@ -229,7 +282,12 @@ function renderEditor(note: Note): void {
   flushEditor = async () => { clearTimeout(saveTimer); await save(); };
   title.addEventListener('input', changed);
   body.addEventListener('input', changed);
-  app.querySelector('#save')!.addEventListener('click', () => { void flushEditor?.(); });
+  app.querySelector('#save')!.addEventListener('click', async () => {
+    try { await flushEditor?.(); } catch (error) { alert(errorText(error)); return; }
+    if (!activePath || !core.get(activePath)) return;
+    reading = true;
+    render();
+  });
   app.querySelector('#attach')!.addEventListener('click', () => { attachInput.click(); });
   attachInput.addEventListener('change', () => {
     const file = attachInput.files && attachInput.files[0];
@@ -237,6 +295,11 @@ function renderEditor(note: Note): void {
     if (file) void attachFile(file);
   });
   void refreshEditorEmbeds();
+  if (focusTitleOnce) {
+    focusTitleOnce = false;
+    title.focus();
+    title.select();
+  }
 }
 
 /* ───────────────────────── пустое хранилище ───────────────────────── */
@@ -264,6 +327,7 @@ function closeLayers(): void {
   folderMenu = null;
   newMenuOpen = false;
   document.body.classList.remove('new-menu-open');
+  syncFab();
 }
 
 function openDrawer(): void {
@@ -275,6 +339,7 @@ function openDrawer(): void {
   folderMenu = null;
   newMenuOpen = false;
   document.body.classList.remove('new-menu-open');
+  syncFab();
   query = '';
   renderLayers();
 }
@@ -301,6 +366,7 @@ function openMore(): void {
   folderMenu = null;
   newMenuOpen = false;
   document.body.classList.remove('new-menu-open');
+  syncFab();
   renderLayers();
 }
 
@@ -320,7 +386,14 @@ function openSearch(): void {
   folderMenu = null;
   newMenuOpen = false;
   document.body.classList.remove('new-menu-open');
+  syncFab();
   renderLayers();
+}
+
+/** FAB при открытом меню плашек показывает ×, при закрытом — снова +. */
+function syncFab(): void {
+  const fab = app.querySelector('#new');
+  if (fab) fab.innerHTML = newMenuOpen ? icons.x : icons.plus;
 }
 
 /** Закрыть стек плашек «+» (тап вне, повторный +, Escape). */
@@ -328,6 +401,7 @@ function closeNewMenu(): void {
   if (!newMenuOpen) return;
   newMenuOpen = false;
   document.body.classList.remove('new-menu-open');
+  syncFab();
   renderLayers();
 }
 
@@ -343,14 +417,19 @@ function toggleNewMenu(): void {
     folderMenu = null;
   }
   document.body.classList.toggle('new-menu-open', newMenuOpen);
+  syncFab();
   renderLayers();
 }
 
-/** Плашка «+»: «Заметка» создаёт заметку; «Фото/Видео/Файл» открывают системный пикер. */
+/**
+ * Плашка «+»: «Заметка» создаёт заметку; «Фото/Видео/Файл» открывают системный пикер.
+ * Для «Файла» — application/octet-stream: так Chrome на HyperOS открывает DocumentsUI напрямую,
+ * без шторки «Камера / Фото и видео». Это обход шторки, а не медиа-трюк: у «Фото»/«Видео» чистые accept работают.
+ */
 function newChipAction(action: string): void {
   closeNewMenu();
   if (action === 'note') { void createFreshNote(); return; }
-  picker.accept = action === 'photo' ? 'image/*' : action === 'video' ? 'video/*' : '*/*';
+  picker.accept = action === 'photo' ? 'image/*' : action === 'video' ? 'video/*' : 'application/octet-stream';
   picker.value = '';
   picker.click();
 }
@@ -423,7 +502,7 @@ function drawerTreeHtml(): string {
     }
     const notes = (notesByParent.get(parent) ?? []).slice().sort((a, b) => a.title.localeCompare(b.title, 'ru') || a.path.localeCompare(b.path, 'ru'));
     for (const note of notes) {
-      out.push(`<button class="note ${note.path === activePath ? 'on' : ''}" data-path="${esc(note.path)}" style="--d:${depth}" title="${esc(note.path)}"${note.path === activePath ? ' aria-current="true"' : ''}>${esc(note.title)}</button>`);
+      out.push(`<button class="note ${note.path === activePath ? 'on' : ''}" data-path="${esc(note.path)}" style="--d:${depth}" title="${esc(note.path)}"${note.path === activePath ? ' aria-current="true"' : ''}><span class="note-title">${esc(note.title)}</span><span class="note-sub">${esc(noteSubtitle(note))}</span></button>`);
     }
   };
   walk('', 0);
@@ -646,10 +725,11 @@ async function createFreshNote(): Promise<Note | null> {
   let path = `Заметка ${stamp}.md`;
   for (let n = 2; core.get(path); n++) path = `Заметка ${stamp} (${n}).md`;
   try {
-    const note = await core.create({ path, title: 'Новая заметка', body: '# Новая заметка\n\n' });
+    const note = await core.create({ path, title: 'Новая заметка', body: '' });
     activePath = note.path;
     reading = false;
     query = '';
+    focusTitleOnce = true;
     closeLayers();
     render();
     return note;
@@ -666,11 +746,12 @@ async function createNoteIn(folder: string): Promise<void> {
   let path = `${prefix}Новая заметка.md`;
   for (let n = 2; core.get(path); n++) path = `${prefix}Новая заметка ${n}.md`;
   try {
-    const note = await core.create({ path, title: 'Новая заметка', body: '# Новая заметка\n\n' });
+    const note = await core.create({ path, title: 'Новая заметка', body: '' });
     expandPath(folder);
     activePath = note.path;
     reading = false;
     query = '';
+    focusTitleOnce = true;
     closeLayers();
     render();
   } catch (error) { alert(errorText(error)); renderLayers(); }
@@ -761,23 +842,30 @@ async function removeEmbed(path: string): Promise<void> {
   if (!confirm(`Удалить вложение «${name}»?`)) return;
   try {
     if (!reading) {
-      // Редактор: синхронизируем #body, сохраняем и обновляем превью.
+      // Редактор: путь из editorEmbeds + ручные ![[path]] из textarea; сохраняем и обновляем превью.
       const bodyEl = app.querySelector<HTMLTextAreaElement>('#body');
       if (!bodyEl || !bodyEl.isConnected) return;
-      const next = stripEmbeds(bodyEl.value, path);
-      if (next === bodyEl.value) return;
-      bodyEl.value = next;
-      bodyEl.dispatchEvent(new Event('input', { bubbles: true }));
+      const idx = editorEmbeds.indexOf(path);
+      const stripped = stripEmbeds(bodyEl.value, path);
+      if (idx < 0 && stripped === bodyEl.value) return;
+      if (idx >= 0) editorEmbeds.splice(idx, 1);
+      if (stripped !== bodyEl.value) {
+        bodyEl.value = stripped;
+        bodyEl.dispatchEvent(new Event('input', { bubbles: true }));
+      }
       await flushEditor?.();
       await refreshEditorEmbeds();
     } else {
-      // Чтение: обновляем body в ядре и перерисовываем чтение (остаёмся в чтении).
+      // Чтение: обновляем body в ядре, перерисовываем чтение и возвращаем прежний scroll.
       const note = core.get(notePath);
       if (!note) return;
       const next = stripEmbeds(note.body, path);
       if (next === note.body) return;
+      const scrollTop = window.scrollY;
       await core.update(notePath, { title: note.title, body: next });
       render();
+      await embedDone;
+      window.scrollTo(0, scrollTop);
     }
     // Blob удаляем только если на путь больше не ссылается ни одна заметка.
     const referenced = core.list().some((note) => note.attachments.some((a) => a.path === path));
@@ -793,11 +881,8 @@ function refreshEditorEmbeds(): Promise<void> {
   const body = app.querySelector<HTMLTextAreaElement>('#body');
   if (!box || !body) return Promise.resolve();
   releaseEmbeds();
-  const paths: string[] = [];
-  for (const m of body.value.matchAll(/!\[\[([^\]|\n]+?)(?:\|[^\]\n]+?)?\]\]/g)) {
-    const path = m[1].trim();
-    if (path && !paths.includes(path)) paths.push(path);
-  }
+  const paths = [...editorEmbeds];
+  for (const path of embedPaths(body.value)) if (!paths.includes(path)) paths.push(path);
   if (!paths.length) {
     box.hidden = true;
     box.innerHTML = '';
@@ -838,10 +923,10 @@ async function attachFile(file: File): Promise<void> {
     if (!reading) {
       const body = app.querySelector<HTMLTextAreaElement>('#body');
       if (body && body.isConnected && flushEditor) {
-        body.value = appendEmbed(body.value, ref.path);
-        body.dispatchEvent(new Event('input', { bubbles: true }));
+        if (!editorEmbeds.includes(ref.path)) editorEmbeds.push(ref.path);
         await flushEditor();
         await refreshEditorEmbeds();
+        focusBodyEnd(body);
         app.querySelector<HTMLElement>('#editor-embeds .embed:last-child')?.scrollIntoView({ block: 'center' });
         return;
       }
@@ -851,13 +936,14 @@ async function attachFile(file: File): Promise<void> {
       render();
       return;
     }
-    // Режим чтения: обновляем заметку и перерисовываем чтение с новым embed.
+    // Режим чтения: вкладываем в заметку и переходим в редактор — можно сразу печатать дальше.
     const note = core.get(path);
     if (!note) return;
     await core.update(path, { title: note.title, body: appendEmbed(note.body, ref.path) });
+    reading = false;
     render();
-    await embedDone;
-    app.querySelector<HTMLElement>('.reader .embed:last-child')?.scrollIntoView({ block: 'center' });
+    const editorBody = app.querySelector<HTMLTextAreaElement>('#body');
+    if (editorBody) focusBodyEnd(editorBody);
   } catch (error) {
     const status = app.querySelector<HTMLSpanElement>('#status');
     if (status && status.isConnected) { status.textContent = 'Не удалось добавить вложение'; status.className = 'sub err'; }
