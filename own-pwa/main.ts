@@ -248,6 +248,9 @@ function renderReader(note: Note): void {
 /* ───────────────────────── редактор ───────────────────────── */
 
 function renderEditor(note: Note): void {
+  // accept с не-медиа типом: на Android/Xiaomi связка Chrome + системный Google Photo Picker
+  // возвращает в input событие cancel вместо change. Добавка application/octet-stream переключает
+  // Chrome на обычный chooser/DocumentsUI, где выбор фото/видео из галереи работает.
   app.innerHTML = `
     ${topBarHtml(true)}
     <main class="editor">
@@ -256,7 +259,7 @@ function renderEditor(note: Note): void {
       <textarea id="body" placeholder="Пиши здесь…" aria-label="Текст заметки">${esc(note.body)}</textarea>
       <section class="editor-embeds" id="editor-embeds" aria-label="Вложения в заметке" hidden></section>
     </main>
-    <input type="file" id="attach-input" accept="video/*,image/*" hidden />
+    <input type="file" id="attach-input" accept="video/*,image/*,application/octet-stream" hidden />
     ${dockHtml(1)}`;
   bindTop();
   bindDock();
@@ -399,11 +402,17 @@ function toggleNewMenu(): void {
   renderLayers();
 }
 
-/** Плашка «+»: «Заметка» создаёт заметку; «Фото/Видео/Файл» открывают системный пикер. */
+/**
+ * Плашка «+»: «Заметка» создаёт заметку; «Фото/Видео/Файл» открывают системный пикер.
+ * Для «Фото»/«Видео» accept дополнен application/octet-stream: на Android/Xiaomi (Chrome)
+ * системный Google Photo Picker на чистом image/* или video/* возвращает в input `cancel`
+ * (файл не приходит). Не-медиа тип уводит Chrome в обычный chooser/DocumentsUI, где галерея
+ * открывается и работает. «Файл» — любой тип файла.
+ */
 function newChipAction(action: string): void {
   closeNewMenu();
   if (action === 'note') { void createFreshNote(); return; }
-  picker.accept = action === 'photo' ? 'image/*' : action === 'video' ? 'video/*' : '*/*';
+  picker.accept = action === 'photo' ? 'image/*,application/octet-stream' : action === 'video' ? 'video/*,application/octet-stream' : '*/*';
   picker.value = '';
   picker.click();
 }
