@@ -165,6 +165,28 @@ function focusBodyEnd(bodyEl: HTMLTextAreaElement): void {
   try { bodyEl.setSelectionRange(end, end); } catch { /* ignore */ }
 }
 
+/** Textarea растёт по контенту: карточки вложений идут сразу под последней строкой, длинный текст скроллит страница. */
+function autoGrow(bodyEl: HTMLTextAreaElement): void {
+  bodyEl.style.height = 'auto';
+  bodyEl.style.height = `${bodyEl.scrollHeight}px`;
+}
+
+/** Дождаться раскладки медиа (img.decode / loadedmetadata), чтобы scrollIntoView и scrollTo считали финальные высоты. */
+async function settleMedia(container: ParentNode): Promise<void> {
+  const tasks: Promise<unknown>[] = [];
+  for (const img of container.querySelectorAll<HTMLImageElement>('img.embed-media')) tasks.push(img.decode().catch(() => undefined));
+  for (const video of container.querySelectorAll<HTMLVideoElement>('video.embed-media')) {
+    if (video.readyState >= 1) continue;
+    tasks.push(new Promise<void>((resolve) => {
+      const done = () => resolve();
+      video.addEventListener('loadedmetadata', done, { once: true });
+      video.addEventListener('error', done, { once: true });
+      setTimeout(done, 700);
+    }));
+  }
+  await Promise.all(tasks);
+}
+
 /* ───────────────────────── базовая разметка ───────────────────────── */
 
 function topBarHtml(editing = false): string {
@@ -253,7 +275,7 @@ function renderEditor(note: Note): void {
     <main class="editor">
       <input id="title" value="${esc(note.title)}" placeholder="Название" aria-label="Название" enterkeyhint="done" />
       <div class="editor-status"><span class="sub" id="status">Сохранено локально</span></div>
-      <textarea id="body" placeholder="Пиши здесь…" aria-label="Текст заметки">${esc(plainBody(note.body))}</textarea>
+      <textarea id="body" rows="1" placeholder="Пиши здесь…" aria-label="Текст заметки">${esc(plainBody(note.body))}</textarea>
       <section class="editor-embeds" id="editor-embeds" aria-label="Вложения в заметке" hidden></section>
     </main>
     <input type="file" id="attach-input" accept="video/*,image/*" hidden />
@@ -281,7 +303,7 @@ function renderEditor(note: Note): void {
   };
   flushEditor = async () => { clearTimeout(saveTimer); await save(); };
   title.addEventListener('input', changed);
-  body.addEventListener('input', changed);
+  body.addEventListener('input', () => { changed(); autoGrow(body); });
   app.querySelector('#save')!.addEventListener('click', async () => {
     try { await flushEditor?.(); } catch (error) { alert(errorText(error)); return; }
     if (!activePath || !core.get(activePath)) return;
@@ -295,6 +317,7 @@ function renderEditor(note: Note): void {
     if (file) void attachFile(file);
   });
   void refreshEditorEmbeds();
+  autoGrow(body);
   if (focusTitleOnce) {
     focusTitleOnce = false;
     title.focus();
@@ -388,6 +411,56 @@ function openSearch(): void {
   document.body.classList.remove('new-menu-open');
   syncFab();
   renderLayers();
+}
+
+type AskOptions = { prompt?: boolean; defaultValue?: string; okText?: string; danger?: boolean };
+
+/**
+ * Свой confirm/prompt в светлой карточке поверх всех слоёв (вместо системных диалогов).
+ * confirm → Promise<boolean>, prompt → Promise<string | null>; отмена (Escape / клик по фону / «Отмена») — false/null.
+ */
+function uiAsk(message: string, opts: AskOptions = {}): Promise<string | boolean | null> {
+  return new Promise((resolve) => {
+    const askPrompt = !!opts.prompt;
+    const host = document.createElement('div');
+    host.id = 'ask';
+    host.className = 'ask';
+    host.setAttribute('role', 'dialog');
+    host.setAttribute('aria-modal', 'true');
+    host.setAttribute('aria-labelledby', 'ask-text');
+    host.innerHTML = `<div class="ask-card">
+        <p class="ask-text" id="ask-text">${esc(message)}</p>
+        ${askPrompt ? `<input class="ask-input" id="ask-input" type="text" value="${esc(opts.defaultValue ?? '')}" autocomplete="off" enterkeyhint="done" aria-label="Значение" />` : ''}
+        <div class="ask-actions">
+          <button type="button" class="ask-btn" id="ask-cancel">Отмена</button>
+          <button type="button" class="ask-btn ${opts.danger ? 'danger' : 'primary'}" id="ask-ok">${esc(opts.okText ?? 'ОК')}</button>
+        </div>
+      </div>`;
+    const input = host.querySelector<HTMLInputElement>('#ask-input');
+    let settled = false;
+    const close = (value: string | boolean | null) => {
+      if (settled) return;
+      settled = true;
+      document.removeEventListener('keydown', onKey, true);
+      host.remove();
+      resolve(value);
+    };
+    const accept = () => close(askPrompt ? input?.value ?? '' : true);
+    const cancel = () => close(askPrompt ? null : false);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel(); return; }
+      if (event.key !== 'Enter' || event.isComposing) return;
+      event.preventDefault(); event.stopPropagation();
+      if (document.activeElement instanceof HTMLElement && document.activeElement.id === 'ask-cancel') cancel();
+      else accept();
+    };
+    host.addEventListener('click', (event) => { if (event.target === host) cancel(); });
+    host.querySelector('#ask-cancel')!.addEventListener('click', cancel);
+    host.querySelector('#ask-ok')!.addEventListener('click', accept);
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(host);
+    if (input) { input.focus(); input.select(); } else { host.querySelector<HTMLButtonElement>('#ask-ok')!.focus(); }
+  });
 }
 
 /** FAB при открытом меню плашек показывает ×, при закрытом — снова +. */
@@ -533,6 +606,15 @@ function folderMenuHtml(folder: string): string {
     </div>`;
 }
 
+/** При открытой панели прокрутить список к активной заметке (и не трогать скролл страницы под ней). */
+function revealActiveNote(): void {
+  const active = layers.querySelector<HTMLElement>('.drawer-list .note.on');
+  if (!active) return;
+  const y = window.scrollY;
+  active.scrollIntoView({ block: 'center' });
+  if (window.scrollY !== y) window.scrollTo(0, y);
+}
+
 function renderLayers(): void {
   let html = '';
   if (drawerOpen) {
@@ -588,6 +670,7 @@ function renderLayers(): void {
   }
   layers.innerHTML = html;
   bindLayers();
+  if (drawerOpen) revealActiveNote();
 }
 
 function bindLayers(): void {
@@ -705,7 +788,7 @@ async function toggleMode(): Promise<void> {
 async function deleteActive(): Promise<void> {
   const path = activePath;
   if (!path || !core.get(path)) return;
-  if (!confirm('Удалить заметку?')) return;
+  if (!(await uiAsk('Удалить заметку?', { okText: 'Удалить', danger: true }))) return;
   clearTimeout(saveTimer);
   flushEditor = null;
   await core.remove(path);
@@ -839,7 +922,7 @@ async function removeEmbed(path: string): Promise<void> {
   const notePath = activePath;
   if (!notePath || !core.get(notePath)) return;
   const name = path.split('/').pop() || path;
-  if (!confirm(`Удалить вложение «${name}»?`)) return;
+  if (!(await uiAsk(`Удалить вложение «${name}»?`, { okText: 'Удалить', danger: true }))) return;
   try {
     if (!reading) {
       // Редактор: путь из editorEmbeds + ручные ![[path]] из textarea; сохраняем и обновляем превью.
@@ -865,7 +948,10 @@ async function removeEmbed(path: string): Promise<void> {
       await core.update(notePath, { title: note.title, body: next });
       render();
       await embedDone;
+      await settleMedia(app);
       window.scrollTo(0, scrollTop);
+      // Если восстановленный скролл оставил шапку частично скрытой — встаём в начало (читаем, не редактор).
+      if (window.scrollY > 0 && window.scrollY < 120) window.scrollTo(0, 0);
     }
     // Blob удаляем только если на путь больше не ссылается ни одна заметка.
     const referenced = core.list().some((note) => note.attachments.some((a) => a.path === path));
@@ -880,6 +966,7 @@ function refreshEditorEmbeds(): Promise<void> {
   const box = app.querySelector<HTMLElement>('#editor-embeds');
   const body = app.querySelector<HTMLTextAreaElement>('#body');
   if (!box || !body) return Promise.resolve();
+  autoGrow(body);
   releaseEmbeds();
   const paths = [...editorEmbeds];
   for (const path of embedPaths(body.value)) if (!paths.includes(path)) paths.push(path);
@@ -926,8 +1013,9 @@ async function attachFile(file: File): Promise<void> {
         if (!editorEmbeds.includes(ref.path)) editorEmbeds.push(ref.path);
         await flushEditor();
         await refreshEditorEmbeds();
+        await settleMedia(app.querySelector('#editor-embeds') ?? app);
         focusBodyEnd(body);
-        app.querySelector<HTMLElement>('#editor-embeds .embed:last-child')?.scrollIntoView({ block: 'center' });
+        app.querySelector<HTMLElement>('#editor-embeds .embed:last-child')?.scrollIntoView({ block: 'nearest' });
         return;
       }
       const note = core.get(path);
@@ -944,6 +1032,8 @@ async function attachFile(file: File): Promise<void> {
     render();
     const editorBody = app.querySelector<HTMLTextAreaElement>('#body');
     if (editorBody) focusBodyEnd(editorBody);
+    await settleMedia(app.querySelector('#editor-embeds') ?? app);
+    app.querySelector<HTMLElement>('#editor-embeds .embed:last-child')?.scrollIntoView({ block: 'nearest' });
   } catch (error) {
     const status = app.querySelector<HTMLSpanElement>('#status');
     if (status && status.isConnected) { status.textContent = 'Не удалось добавить вложение'; status.className = 'sub err'; }
@@ -958,8 +1048,8 @@ async function renameActiveNote(): Promise<void> {
   moreOpen = false;
   const dir = dirOf(path);
   const current = stemOf(path);
-  const raw = prompt('Новое имя заметки', current);
-  if (raw === null) { renderLayers(); return; }
+  const raw = await uiAsk('Новое имя заметки', { prompt: true, defaultValue: current });
+  if (typeof raw !== 'string') { renderLayers(); return; }
   const name = leafName(raw, true);
   if (!name) { alert('Некорректное имя заметки'); renderLayers(); return; }
   if (name === current) { renderLayers(); return; }
@@ -982,8 +1072,8 @@ async function moveActiveNote(): Promise<void> {
   if (!path || !core.get(path)) return;
   moreOpen = false;
   const file = baseOf(path);
-  const raw = prompt('Куда переместить? (папка; пусто — корень)', dirOf(path));
-  if (raw === null) { renderLayers(); return; }
+  const raw = await uiAsk('Куда переместить? (папка; пусто — корень)', { prompt: true, defaultValue: dirOf(path) });
+  if (typeof raw !== 'string') { renderLayers(); return; }
   const dest = normalizeRel(raw);
   if (dest === null) { alert('Некорректный путь папки'); renderLayers(); return; }
   const next = dest && (dest === file || dest.endsWith('/' + file)) ? dest : dest ? `${dest}/${file}` : file;
@@ -1006,8 +1096,8 @@ async function createFolderIn(parentFolder: string): Promise<void> {
   drawerMenuOpen = false;
   folderMenu = null;
   kindMenuOpen = false;
-  const raw = prompt(parentFolder ? `Имя новой папки в «${baseOf(parentFolder)}»` : 'Имя новой папки', 'Новая папка');
-  if (raw === null) { renderLayers(); return; }
+  const raw = await uiAsk(parentFolder ? `Имя новой папки в «${baseOf(parentFolder)}»` : 'Имя новой папки', { prompt: true, defaultValue: 'Новая папка' });
+  if (typeof raw !== 'string') { renderLayers(); return; }
   const name = leafName(raw, false);
   if (!name) { alert('Некорректное имя папки'); renderLayers(); return; }
   const path = parentFolder ? `${parentFolder}/${name}` : name;
@@ -1027,8 +1117,8 @@ async function renameFolder(folder: string): Promise<void> {
   kindMenuOpen = false;
   const parent = dirOf(folder);
   const oldName = baseOf(folder);
-  const raw = prompt('Новое имя папки', oldName);
-  if (raw === null) { renderLayers(); return; }
+  const raw = await uiAsk('Новое имя папки', { prompt: true, defaultValue: oldName });
+  if (typeof raw !== 'string') { renderLayers(); return; }
   const name = leafName(raw, false);
   if (!name) { alert('Некорректное имя папки'); renderLayers(); return; }
   const next = parent ? `${parent}/${name}` : name;
@@ -1050,8 +1140,8 @@ async function moveFolderAction(folder: string): Promise<void> {
   drawerMenuOpen = false;
   kindMenuOpen = false;
   const name = baseOf(folder);
-  const raw = prompt(`Куда переместить папку «${name}»? (папка назначения; пусто — корень)`, dirOf(folder));
-  if (raw === null) { renderLayers(); return; }
+  const raw = await uiAsk(`Куда переместить папку «${name}»? (папка назначения; пусто — корень)`, { prompt: true, defaultValue: dirOf(folder) });
+  if (typeof raw !== 'string') { renderLayers(); return; }
   const dest = normalizeRel(raw);
   if (dest === null) { alert('Некорректный путь папки'); renderLayers(); return; }
   const next = dest && (dest === name || dest.endsWith('/' + name)) ? dest : dest ? `${dest}/${name}` : name;
@@ -1080,7 +1170,7 @@ async function deleteFolderAction(folder: string): Promise<void> {
   const question = hasContent
     ? `Удалить папку «${baseOf(folder)}» вместе со всем содержимым (заметок: ${inside.length}, подпапок: ${subfolders.length})?`
     : `Удалить пустую папку «${baseOf(folder)}»?`;
-  if (!confirm(question)) { renderLayers(); return; }
+  if (!(await uiAsk(question, { okText: 'Удалить', danger: true }))) { renderLayers(); return; }
   const affected = !!activePath && activePath.startsWith(folder + '/');
   if (affected) clearTimeout(saveTimer);
   try {
