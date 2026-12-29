@@ -42,6 +42,10 @@ export type CoreEvent =
 export interface CoreStorage {
   load(): Promise<VaultSnapshot | undefined>;
   save(snapshot: VaultSnapshot): Promise<void>;
+  loadAttachment?(path: string): Promise<Blob | undefined>;
+  saveAttachment?(path: string, blob: Blob): Promise<void>;
+  deleteAttachment?(path: string): Promise<void>;
+  listAttachments?(): Promise<string[]>;
 }
 
 export type Listener = (event: CoreEvent) => void;

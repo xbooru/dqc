@@ -1,5 +1,5 @@
 import { LavaCore } from '../src/own-core/core';
-import type { Note } from '../src/own-core/model';
+import type { AttachmentRef, Note } from '../src/own-core/model';
 import { IndexedDbStorage } from '../src/own-core/indexedDbStorage';
 import { renderMarkdown } from './markdown-view';
 import { icons } from './icons';
@@ -12,6 +12,11 @@ type FolderApi = {
   createFolder?: (path: string) => Promise<void>;
   moveFolder?: (from: string, to: string) => Promise<void>;
   removeFolder?: (path: string, recursive?: boolean) => Promise<void>;
+};
+/** Методы вложений из ядра (v0.5; проверяем наличие в рантайме). */
+type AttachmentApi = {
+  addAttachment?: (fileName: string, blob: Blob) => Promise<AttachmentRef>;
+  getAttachment?: (path: string) => Promise<Blob | undefined>;
 };
 const KINDS: [Kind, string][] = [
   ['notes', 'Заметки'],
@@ -32,6 +37,7 @@ let searchOpen = false;
 let kindMenuOpen = false;
 let drawerMenuOpen = false;
 let folderMenu: string | null = null;
+let newMenuOpen = false;
 let query = '';
 let kind: Kind = 'notes';
 let saveTimer: number | undefined;
@@ -39,9 +45,25 @@ let saveTimer: number | undefined;
 let flushEditor: (() => Promise<void>) | null = null;
 /** Раскрытые папки дерева (состояние в памяти). */
 const expanded = new Set<string>();
+/** Object URL'ы медиа-embed'ов текущего экрана (ревокаем при перерисовке/уходе). */
+const embedUrls: string[] = [];
+/** Промис гидратации embed'ов текущего экрана чтения (чтобы доскроллить до нового вложения). */
+let embedDone: Promise<void> = Promise.resolve();
 
 const esc = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]!));
 const plain = (body: string) => body.replace(/^---[\s\S]*?---\s*/u, '').replace(/^#{1,6}\s+/gm, '').replace(/\s+/g, ' ').trim();
+
+/** Скрытый input для плашек «Фото/Видео/Файл» у FAB «+»; accept меняется под выбранный чип. */
+const picker = document.createElement('input');
+picker.type = 'file';
+picker.id = 'new-input';
+picker.hidden = true;
+document.body.appendChild(picker);
+picker.addEventListener('change', () => {
+  const file = picker.files && picker.files[0];
+  picker.value = '';
+  if (file) void attachFile(file);
+});
 
 /** "a/b/c.md" → "a/b"; "c.md" → "". */
 function dirOf(path: string): string {
@@ -152,7 +174,7 @@ function topBarHtml(editing = false): string {
   return `<header class="note-top">
       <button class="icon-btn" id="menu" aria-label="Открыть файлы" title="Файлы">${icons.sidebar}</button>
       <div class="spacer"></div>
-      ${editing ? `<button class="icon-btn" id="save" aria-label="Сохранить" title="Сохранить">${icons.check}</button>` : ''}
+      ${editing ? `<button class="icon-btn" id="attach" aria-label="Добавить вложение" title="Добавить вложение">${icons.paperclip}</button><button class="icon-btn" id="save" aria-label="Сохранить" title="Сохранить">${icons.check}</button>` : ''}
       <button class="icon-btn" id="more" aria-label="Ещё" title="Ещё" aria-haspopup="menu">${icons.dots}</button>
     </header>`;
 }
@@ -162,7 +184,7 @@ function dockHtml(tabs: number): string {
       <span class="tab-count" role="img" aria-label="Открыто вкладок: ${tabs}" title="Открыто вкладок: ${tabs}"><span>${tabs}</span></span>
       <button class="dock-search" id="search-open" aria-label="Поиск" title="Поиск">${icons.search}</button>
     </div>
-    <button class="fab" id="new" aria-label="Новая заметка" title="Новая заметка">${icons.plus}</button>`;
+    <button class="fab" id="new" aria-label="Создать" title="Создать" aria-haspopup="menu">${icons.plus}</button>`;
 }
 
 function bindTop(): void {
@@ -172,10 +194,12 @@ function bindTop(): void {
 
 function bindDock(): void {
   app.querySelector('#search-open')?.addEventListener('click', openSearch);
-  app.querySelector('#new')?.addEventListener('click', () => { void createNote(); });
+  app.querySelector('#new')?.addEventListener('click', toggleNewMenu);
 }
 
 function render(): void {
+  releaseEmbeds();
+  embedDone = Promise.resolve();
   flushEditor = null;
   if (activePath) {
     const note = core.get(activePath);
@@ -217,6 +241,8 @@ function renderReader(note: Note): void {
       heading?.scrollIntoView({ block: 'start' });
     }
   }));
+  const reader = app.querySelector<HTMLElement>('.reader');
+  if (reader) { embedDone = hydrateEmbeds(reader); void embedDone; }
 }
 
 /* ───────────────────────── редактор ───────────────────────── */
@@ -228,18 +254,24 @@ function renderEditor(note: Note): void {
       <input id="title" value="${esc(note.title)}" placeholder="Название" aria-label="Название" enterkeyhint="done" />
       <div class="editor-status"><span class="sub" id="status">Сохранено локально</span></div>
       <textarea id="body" placeholder="Пиши здесь…" aria-label="Текст заметки">${esc(note.body)}</textarea>
+      <section class="editor-embeds" id="editor-embeds" aria-label="Вложения в заметке" hidden></section>
     </main>
+    <input type="file" id="attach-input" accept="video/*,image/*" hidden />
     ${dockHtml(1)}`;
   bindTop();
   bindDock();
   const title = app.querySelector<HTMLInputElement>('#title')!;
   const body = app.querySelector<HTMLTextAreaElement>('#body')!;
   const status = app.querySelector<HTMLSpanElement>('#status')!;
+  const attachInput = app.querySelector<HTMLInputElement>('#attach-input')!;
   const save = async () => {
-    if (!core.get(activePath!)) return;
-    await core.update(activePath!, { title: title.value.trim() || 'Без названия', body: body.value });
+    const path = activePath;
+    if (!path || !core.get(path)) return;
+    await core.update(path, { title: title.value.trim() || 'Без названия', body: body.value });
+    if (!body.isConnected || activePath !== path || reading) return;
     status.textContent = 'Сохранено локально';
     status.className = 'sub ok';
+    void refreshEditorEmbeds();
   };
   const changed = () => {
     clearTimeout(saveTimer);
@@ -251,6 +283,13 @@ function renderEditor(note: Note): void {
   title.addEventListener('input', changed);
   body.addEventListener('input', changed);
   app.querySelector('#save')!.addEventListener('click', () => { void flushEditor?.(); });
+  app.querySelector('#attach')!.addEventListener('click', () => { attachInput.click(); });
+  attachInput.addEventListener('change', () => {
+    const file = attachInput.files && attachInput.files[0];
+    attachInput.value = '';
+    if (file) void attachFile(file);
+  });
+  void refreshEditorEmbeds();
 }
 
 /* ───────────────────────── пустое хранилище ───────────────────────── */
@@ -276,6 +315,8 @@ function closeLayers(): void {
   kindMenuOpen = false;
   drawerMenuOpen = false;
   folderMenu = null;
+  newMenuOpen = false;
+  document.body.classList.remove('new-menu-open');
 }
 
 function openDrawer(): void {
@@ -285,6 +326,8 @@ function openDrawer(): void {
   kindMenuOpen = false;
   drawerMenuOpen = false;
   folderMenu = null;
+  newMenuOpen = false;
+  document.body.classList.remove('new-menu-open');
   query = '';
   renderLayers();
 }
@@ -309,6 +352,8 @@ function openMore(): void {
   kindMenuOpen = false;
   drawerMenuOpen = false;
   folderMenu = null;
+  newMenuOpen = false;
+  document.body.classList.remove('new-menu-open');
   renderLayers();
 }
 
@@ -326,7 +371,41 @@ function openSearch(): void {
   kindMenuOpen = false;
   drawerMenuOpen = false;
   folderMenu = null;
+  newMenuOpen = false;
+  document.body.classList.remove('new-menu-open');
   renderLayers();
+}
+
+/** Закрыть стек плашек «+» (тап вне, повторный +, Escape). */
+function closeNewMenu(): void {
+  if (!newMenuOpen) return;
+  newMenuOpen = false;
+  document.body.classList.remove('new-menu-open');
+  renderLayers();
+}
+
+/** FAB «+»: открыть/закрыть стек плашек «Заметка / Фото / Видео / Файл». */
+function toggleNewMenu(): void {
+  newMenuOpen = !newMenuOpen;
+  if (newMenuOpen) {
+    drawerOpen = false;
+    moreOpen = false;
+    searchOpen = false;
+    kindMenuOpen = false;
+    drawerMenuOpen = false;
+    folderMenu = null;
+  }
+  document.body.classList.toggle('new-menu-open', newMenuOpen);
+  renderLayers();
+}
+
+/** Плашка «+»: «Заметка» создаёт заметку; «Фото/Видео/Файл» открывают системный пикер. */
+function newChipAction(action: string): void {
+  closeNewMenu();
+  if (action === 'note') { void createFreshNote(); return; }
+  picker.accept = action === 'photo' ? 'image/*' : action === 'video' ? 'video/*' : '*/*';
+  picker.value = '';
+  picker.click();
 }
 
 function searchResultsHtml(): string {
@@ -472,11 +551,23 @@ function renderLayers(): void {
         <div class="search-results" id="search-results">${searchResultsHtml()}</div>
       </div>`;
   }
+  if (newMenuOpen) {
+    html += `<div class="new-scrim" id="new-scrim"></div>
+      <div class="new-chips" id="new-chips" role="menu" aria-label="Создать">
+        <button class="new-chip" id="new-note" role="menuitem" data-action="note" style="--i:0">${icons.notePlus}<span>Заметка</span></button>
+        <button class="new-chip" id="new-photo" role="menuitem" data-action="photo" style="--i:1">${icons.images}<span>Фото</span></button>
+        <button class="new-chip" id="new-video" role="menuitem" data-action="video" style="--i:2">${icons.videos}<span>Видео</span></button>
+        <button class="new-chip" id="new-file" role="menuitem" data-action="file" style="--i:3">${icons.file}<span>Файл</span></button>
+      </div>`;
+  }
   layers.innerHTML = html;
   bindLayers();
 }
 
 function bindLayers(): void {
+  // Плашки «+»: заметка / фото / видео / файл
+  layers.querySelector('#new-scrim')?.addEventListener('click', closeNewMenu);
+  layers.querySelectorAll<HTMLButtonElement>('.new-chip').forEach((button) => button.addEventListener('click', () => newChipAction(button.dataset.action || '')));
   // Левая панель: дерево папок и заметок
   layers.querySelector('#scrim')?.addEventListener('click', closeDrawer);
   layers.querySelectorAll<HTMLButtonElement>('#drawer-list .folder-main').forEach((button) => button.addEventListener('click', () => {
@@ -600,8 +691,8 @@ async function deleteActive(): Promise<void> {
   render();
 }
 
-/** FAB «+»: прежнее поведение — «Заметка <дата>.md» в корне, открыть редактор. */
-async function createNote(): Promise<void> {
+/** Плашка «Заметка»: «Заметка <дата>.md» в корне → редактор (то, что раньше делал FAB «+»). */
+async function createFreshNote(): Promise<Note | null> {
   if (flushEditor) await flushEditor();
   const stamp = new Date().toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   // Путь с точностью до минуты может быть занят — тогда добавляем номер, чтобы не терять новую заметку.
@@ -614,7 +705,8 @@ async function createNote(): Promise<void> {
     query = '';
     closeLayers();
     render();
-  } catch { /* не удалось — остаёмся на текущем экране */ }
+    return note;
+  } catch { return null; }
 }
 
 /** «Новая заметка» в папке ('' — корень): «Новая заметка.md», при коллизии номер, открыть редактор. */
@@ -635,6 +727,131 @@ async function createNoteIn(folder: string): Promise<void> {
     closeLayers();
     render();
   } catch (error) { alert(errorText(error)); renderLayers(); }
+}
+
+/* ───────────────────────── вложения (v0.5) ───────────────────────── */
+
+function attachmentApi(): Required<AttachmentApi> | null {
+  const api = core as unknown as AttachmentApi;
+  return typeof api.addAttachment === 'function' && typeof api.getAttachment === 'function'
+    ? api as Required<AttachmentApi>
+    : null;
+}
+
+/** Освободить object URL'ы медиа текущего экрана (при перерисовке/уходе). */
+function releaseEmbeds(): void {
+  for (const url of embedUrls) URL.revokeObjectURL(url);
+  embedUrls.length = 0;
+}
+
+/** Гидратация placeholder'ов .embed[data-embed]: blob из ядра → object URL → медиа-элемент. */
+async function hydrateEmbeds(container: HTMLElement): Promise<void> {
+  const nodes = [...container.querySelectorAll<HTMLElement>('[data-embed]')].filter((el) => !el.dataset.hydrated);
+  const api = attachmentApi();
+  for (const el of nodes) {
+    el.dataset.hydrated = '1';
+    const path = el.dataset.embed ?? '';
+    try {
+      const blob = api ? await api.getAttachment(path) : undefined;
+      if (!blob) { el.innerHTML = '<div class="embed-missing">Вложение не найдено</div>'; continue; }
+      if (!el.isConnected) continue;
+      const name = path.split('/').pop() || path;
+      const ext = name.split('.').pop()?.toLowerCase() ?? '';
+      const type = blob.type.toLowerCase();
+      const kind = type.startsWith('video/') || (!type && /^(mp4|webm|mov|mkv|m4v)$/.test(ext)) ? 'video'
+        : type.startsWith('image/') || (!type && /^(png|jpe?g|webp|gif|bmp|svg)$/.test(ext)) ? 'image'
+        : type.startsWith('audio/') || (!type && /^(mp3|wav|ogg|m4a|aac|flac)$/.test(ext)) ? 'audio'
+        : 'file';
+      const url = URL.createObjectURL(blob);
+      embedUrls.push(url);
+      if (kind === 'video') el.innerHTML = `<video class="embed-media" controls playsinline preload="metadata" src="${url}"></video>`;
+      else if (kind === 'image') el.innerHTML = `<img class="embed-media" alt="${esc(name)}" src="${url}" loading="lazy" />`;
+      else if (kind === 'audio') el.innerHTML = `<audio class="embed-media" controls preload="metadata" src="${url}"></audio>`;
+      else el.innerHTML = `<a class="embed-file" href="${url}" target="_blank" rel="noopener" download="${esc(name)}">${esc(name)}</a>`;
+    } catch {
+      el.innerHTML = '<div class="embed-missing">Вложение не найдено</div>';
+    }
+  }
+}
+
+/** Превью вложений в редакторе: собираем ![[...]] из текста и гидратируем в #editor-embeds. */
+function refreshEditorEmbeds(): Promise<void> {
+  const box = app.querySelector<HTMLElement>('#editor-embeds');
+  const body = app.querySelector<HTMLTextAreaElement>('#body');
+  if (!box || !body) return Promise.resolve();
+  releaseEmbeds();
+  const paths: string[] = [];
+  for (const m of body.value.matchAll(/!\[\[([^\]|\n]+?)(?:\|[^\]\n]+?)?\]\]/g)) {
+    const path = m[1].trim();
+    if (path && !paths.includes(path)) paths.push(path);
+  }
+  if (!paths.length) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return Promise.resolve();
+  }
+  box.hidden = false;
+  box.innerHTML = paths.map((path) => `<div class="embed" data-embed="${esc(path)}"></div>`).join('');
+  return hydrateEmbeds(box);
+}
+
+function appendEmbed(body: string, path: string): string {
+  const sep = body.length && !body.endsWith('\n') ? '\n' : '';
+  return `${body}${sep}![[${path}]]\n`;
+}
+
+/**
+ * Вложение из любого пикера (#attach в редакторе; плашки «Фото/Видео/Файл» у FAB):
+ * в текущую заметку — в редакторе дописываем в #body, в чтении сохраняем и перерисовываем;
+ * если открытой заметки нет — создаём новую и вкладываем туда.
+ */
+async function attachFile(file: File): Promise<void> {
+  const api = attachmentApi();
+  if (!api) { alert('Ядро ещё не поддерживает вложения'); return; }
+  try {
+    if (!activePath || !core.get(activePath)) {
+      const created = await createFreshNote();
+      if (!created) return;
+    }
+    const path = activePath!;
+    const editing = !reading;
+    const status = editing ? app.querySelector<HTMLSpanElement>('#status') : null;
+    if (status) { status.textContent = 'Добавляю вложение…'; status.className = 'sub'; }
+    const ref = await api.addAttachment(file.name || 'attachment', file);
+    if (activePath !== path) {
+      // Пока файл сохранялся, пользователь ушёл с заметки: дописываем ссылку в сохранённую версию.
+      const note = core.get(path);
+      if (note) await core.update(path, { body: appendEmbed(note.body, ref.path) });
+      return;
+    }
+    if (!reading) {
+      const body = app.querySelector<HTMLTextAreaElement>('#body');
+      if (body && body.isConnected && flushEditor) {
+        body.value = appendEmbed(body.value, ref.path);
+        body.dispatchEvent(new Event('input', { bubbles: true }));
+        await flushEditor();
+        await refreshEditorEmbeds();
+        app.querySelector<HTMLElement>('#editor-embeds .embed:last-child')?.scrollIntoView({ block: 'center' });
+        return;
+      }
+      const note = core.get(path);
+      if (!note) return;
+      await core.update(path, { body: appendEmbed(note.body, ref.path) });
+      render();
+      return;
+    }
+    // Режим чтения: обновляем заметку и перерисовываем чтение с новым embed.
+    const note = core.get(path);
+    if (!note) return;
+    await core.update(path, { body: appendEmbed(note.body, ref.path) });
+    render();
+    await embedDone;
+    app.querySelector<HTMLElement>('.reader .embed:last-child')?.scrollIntoView({ block: 'center' });
+  } catch (error) {
+    const status = app.querySelector<HTMLSpanElement>('#status');
+    if (status && status.isConnected) { status.textContent = 'Не удалось добавить вложение'; status.className = 'sub err'; }
+    alert(`Не удалось добавить вложение: ${errorText(error)}`);
+  }
 }
 
 /** Переименовать текущую заметку: новый базовый имя файла, title = новое имя; заметка остаётся открытой. */
@@ -792,8 +1009,11 @@ async function deleteFolderAction(folder: string): Promise<void> {
   renderLayers();
 }
 
+window.addEventListener('pagehide', releaseEmbeds);
+
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
+  if (newMenuOpen) { closeNewMenu(); return; }
   if (searchOpen) closeSearch();
   else if (moreOpen) { moreOpen = false; renderLayers(); }
   else if (drawerOpen) {

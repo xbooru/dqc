@@ -1,4 +1,4 @@
-import type { CoreEvent, CoreStorage, Listener, Note, NoteInput } from './model';
+import type { AttachmentRef, CoreEvent, CoreStorage, Listener, Note, NoteInput } from './model';
 import { extractTags, extractWikilinks, inferAttachments, parseFrontmatter } from './markdown';
 import { searchNotes } from './search';
 export { inferAttachments } from './markdown';
@@ -73,6 +73,111 @@ function folderLineage(path: string): string[] {
   }
   return out;
 }
+
+const MAX_ATTACHMENT_NAME = 120;
+
+const MIME_EXTENSIONS: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'image/bmp': 'bmp',
+  'image/svg+xml': 'svg',
+  'image/avif': 'avif',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/quicktime': 'mov',
+  'video/x-matroska': 'mkv',
+  'video/x-msvideo': 'avi',
+  'video/3gpp': '3gp',
+  'video/mpeg': 'mpeg',
+  'video/ogg': 'ogv',
+  'audio/mpeg': 'mp3',
+  'audio/mp3': 'mp3',
+  'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/ogg': 'ogg',
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/webm': 'weba',
+  'audio/aac': 'aac',
+  'audio/flac': 'flac',
+  'application/pdf': 'pdf',
+  'text/plain': 'txt',
+  'application/zip': 'zip',
+};
+
+const IMAGE_FILE = /\.(png|jpe?g|webp|gif|bmp|svg|avif|heic|heif|tiff?)$/i;
+const VIDEO_FILE = /\.(mp4|m4v|webm|mov|mkv|avi|3gp|mpe?g|ogv)$/i;
+const AUDIO_FILE = /\.(mp3|wav|ogg|m4a|aac|flac|opus|weba)$/i;
+
+function mimeBase(mime: string): string {
+  return mime.split(';')[0]?.trim().toLowerCase() ?? '';
+}
+
+function extensionForMime(mime: string): string {
+  return MIME_EXTENSIONS[mimeBase(mime)] ?? '';
+}
+
+/** Делит имя файла на основу и расширение (включая точку): «a.b.mp4» → «a.b» + «.mp4». */
+function splitAttachmentName(name: string): { stem: string; ext: string } {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 && dot < name.length - 1
+    ? { stem: name.slice(0, dot), ext: name.slice(dot) }
+    : { stem: name, ext: '' };
+}
+
+/**
+ * Имя вложения: только basename, без управляющих символов, запрещённые :*?"<>| → «-»,
+ * не длиннее 120 символов с сохранением расширения. Пустое имя → «attachment» (+ расширение по mime).
+ */
+function sanitizeAttachmentName(fileName: string, mime: string): string {
+  const raw = fileName
+    .split(/[\\/]/)
+    .pop()!
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, '')
+    .replace(/[:*?"<>|]/g, '-')
+    .trim()
+    .replace(/[. ]+$/, '');
+  if (!raw) {
+    const ext = extensionForMime(mime);
+    return ext ? `attachment.${ext}` : 'attachment';
+  }
+  if (raw.length <= MAX_ATTACHMENT_NAME) return raw;
+  let { stem, ext } = splitAttachmentName(raw);
+  if (ext.length > MAX_ATTACHMENT_NAME / 2) {
+    stem = raw;
+    ext = '';
+  }
+  stem = stem.slice(0, MAX_ATTACHMENT_NAME - ext.length).trimEnd() || 'attachment';
+  return stem + ext;
+}
+
+/** «photo.jpg» + 2 → «photo-2.jpg»; длинная основа подрезается, чтобы имя осталось ≤ 120. */
+function attachmentNameWithCounter(baseName: string, counter: number): string {
+  const { stem, ext } = splitAttachmentName(baseName);
+  const suffix = `-${counter}`;
+  const room = Math.max(1, MAX_ATTACHMENT_NAME - ext.length - suffix.length);
+  return `${stem.slice(0, room).trimEnd() || 'attachment'}${suffix}${ext}`;
+}
+
+/** kind вложения: по расширению, неизвестное расширение — по mime, иначе file. */
+function attachmentKind(name: string, mime: string): AttachmentRef['kind'] {
+  if (IMAGE_FILE.test(name)) return 'image';
+  if (VIDEO_FILE.test(name)) return 'video';
+  if (AUDIO_FILE.test(name)) return 'audio';
+  const type = mimeBase(mime);
+  if (type.startsWith('image/')) return 'image';
+  if (type.startsWith('video/')) return 'video';
+  if (type.startsWith('audio/')) return 'audio';
+  return 'file';
+}
+
+type AttachmentStorage = CoreStorage &
+  Required<Pick<CoreStorage, 'loadAttachment' | 'saveAttachment' | 'deleteAttachment' | 'listAttachments'>>;
 
 export function noteTitle(path: string, rawBody: string, explicit?: string): string {
   if (explicit?.trim()) return explicit.trim();
@@ -303,6 +408,36 @@ export class LavaCore {
     this.emit({ type: 'folders' });
   }
 
+  /**
+   * Сохраняет бинарное вложение как Blob (не base64 в заметке) под путём attachments/<имя>.
+   * Имя санитайзится; коллизия с существующим вложением → имя-2.ext, имя-3.ext…
+   * Заметки и снапшот не меняются — вставку ссылки в body делает UI.
+   */
+  async addAttachment(fileName: string, blob: Blob): Promise<AttachmentRef> {
+    const storage = this.attachmentStorage();
+    const baseName = sanitizeAttachmentName(fileName, blob.type);
+    const taken = new Set(await storage.listAttachments());
+    let name = baseName;
+    for (let counter = 2; taken.has(`attachments/${name}`); counter += 1) {
+      name = attachmentNameWithCounter(baseName, counter);
+    }
+    const path = `attachments/${name}`;
+    await storage.saveAttachment(path, blob);
+    return { path, kind: attachmentKind(name, blob.type), mime: blob.type, size: blob.size };
+  }
+
+  /** Читает Blob вложения по нормализованному пути «attachments/...»; нет вложения — undefined. */
+  async getAttachment(path: string): Promise<Blob | undefined> {
+    const storage = this.attachmentStorage();
+    return storage.loadAttachment(normalizePath(path));
+  }
+
+  /** Удаляет вложение по нормализованному пути (отсутствующее — no-op). Заметки не трогает. */
+  async deleteAttachment(path: string): Promise<void> {
+    const storage = this.attachmentStorage();
+    await storage.deleteAttachment(normalizePath(path));
+  }
+
   outgoingLinks(path: string): string[] {
     return extractWikilinks(this.get(path)?.body ?? '');
   }
@@ -355,6 +490,20 @@ export class LavaCore {
   /** Добавляет папку и всех её родителей в явные. */
   private rememberFolders(path: string): void {
     for (const folder of folderLineage(normalizeFolderPath(path))) this.explicitFolders.add(folder);
+  }
+
+  /** Storage с полным набором методов вложений; иначе — понятная ошибка. */
+  private attachmentStorage(): AttachmentStorage {
+    const storage = this.storage;
+    if (
+      typeof storage.loadAttachment !== 'function' ||
+      typeof storage.saveAttachment !== 'function' ||
+      typeof storage.deleteAttachment !== 'function' ||
+      typeof storage.listAttachments !== 'function'
+    ) {
+      throw new Error('Хранилище не поддерживает вложения');
+    }
+    return storage as AttachmentStorage;
   }
 
   private async persist(): Promise<void> {

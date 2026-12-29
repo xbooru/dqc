@@ -26,9 +26,12 @@ const FENCE_END = /^\s{0,3}```\s*$/;
 const HEADING = /^(#{1,6})\s+(.*\S)\s*$/;
 const EXTERNAL_URL = /^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/i;
 const WIKILINK = /^\[\[([^\]|#\n]+?)(?:#([^\]|\n]+?))?(?:\|([^\]\n]+?))?\]\]/;
+/** Вложение ![[путь]] / ![[путь|алиас]]: заменяется безопасным placeholder для гидратации. */
+const EMBED_LINE = /^\s*!\[\[([^\]|\n]+?)(?:\|[^\]\n]+?)?\]\]\s*$/;
+const EMBED = /^!\[\[([^\]|\n]+?)(?:\|[^\]\n]+?)?\]\]/;
 
 function isBlockStart(line: string): boolean {
-  return FENCE.test(line) || HEADING.test(line) || BULLET.test(line) || ORDERED.test(line);
+  return FENCE.test(line) || HEADING.test(line) || BULLET.test(line) || ORDERED.test(line) || EMBED_LINE.test(line);
 }
 
 function wikilinkHtml(name: string, section: string, alias: string, resolve?: WikilinkResolver): string {
@@ -47,6 +50,14 @@ function renderInline(text: string, resolve?: WikilinkResolver): string {
   let i = 0;
   while (i < n) {
     const ch = text[i];
+    if (ch === '!' && text.startsWith('![[', i)) {
+      const m = EMBED.exec(text.slice(i));
+      if (m) {
+        out += `<div class="embed" data-embed="${m[1].trim()}"></div>`;
+        i += m[0].length;
+        continue;
+      }
+    }
     if (ch === '`') {
       const end = text.indexOf('`', i + 1);
       if (end > i + 1) {
@@ -124,6 +135,12 @@ function renderBlocks(safe: string, resolve?: WikilinkResolver): string {
   while (i < lines.length) {
     const line = lines[i];
     if (!line.trim()) {
+      i++;
+      continue;
+    }
+    const embed = EMBED_LINE.exec(line);
+    if (embed) {
+      out.push(`<div class="embed" data-embed="${embed[1].trim()}"></div>`);
       i++;
       continue;
     }
