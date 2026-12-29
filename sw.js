@@ -2,11 +2,11 @@
 'use strict';
 
 const CACHE_PREFIX = 'lava-own-';
-const CACHE = 'lava-own-b6a39a6851cc';
+const CACHE = 'lava-own-0bd8a19af9c0';
 const PRECACHE = [
   "./",
-  "./assets/index-Bu456KWW.js",
-  "./assets/index-D4WpSDmp.css",
+  "./assets/index-BnARzCML.js",
+  "./assets/index-DbvSmR97.css",
   "./icon-192.png",
   "./icon-512.png",
   "./index.html",
