@@ -1,15 +1,15 @@
 {
-  "suite": "Lava Own v0.7 e2e smoke",
-  "startedAt": "2026-12-29T12:19:07.311Z",
-  "durationMs": 54278,
+  "suite": "Lava Own v0.7.1 e2e smoke",
+  "startedAt": "2026-12-29T13:03:14.233Z",
+  "durationMs": 45003,
   "dist": "C:\\Users\\Chuwi\\Downloads\\dqc\\lava-own\\own-pwa-dist",
-  "base": "http://127.0.0.1:53053/",
+  "base": "http://127.0.0.1:61429/",
   "browser": "C:/Program Files/Google/Chrome/Application/chrome.exe",
   "counts": {
-    "scenarios": 24,
-    "scenariosPassed": 24,
-    "checks": 139,
-    "passed": 139,
+    "scenarios": 27,
+    "scenariosPassed": 27,
+    "checks": 151,
+    "passed": 151,
     "failed": 0
   },
   "screenshots": [
@@ -34,7 +34,7 @@
       "title": "Первая загрузка",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1621,
+      "elapsedMs": 761,
       "checks": 8,
       "passedChecks": 8
     },
@@ -43,7 +43,7 @@
       "title": "Создание, автосохранение, reload",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1590,
+      "elapsedMs": 1227,
       "checks": 5,
       "passedChecks": 5
     },
@@ -52,7 +52,7 @@
       "title": "Ещё: режим, правка, удаление",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 3773,
+      "elapsedMs": 3151,
       "checks": 9,
       "passedChecks": 9
     },
@@ -61,7 +61,7 @@
       "title": "Drawer: список, категории, закрытие",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 2545,
+      "elapsedMs": 1745,
       "checks": 9,
       "passedChecks": 9
     },
@@ -70,7 +70,7 @@
       "title": "Поиск: посимвольный ввод, clear, входы",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 2576,
+      "elapsedMs": 2026,
       "checks": 8,
       "passedChecks": 8
     },
@@ -79,7 +79,7 @@
       "title": "Markdown и wikilink",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 2492,
+      "elapsedMs": 2022,
       "checks": 4,
       "passedChecks": 4
     },
@@ -88,7 +88,7 @@
       "title": "Service worker и офлайн",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1588,
+      "elapsedMs": 1135,
       "checks": 4,
       "passedChecks": 4
     },
@@ -97,7 +97,7 @@
       "title": "Desktop: чтение",
       "viewport": "1440×900",
       "ok": true,
-      "elapsedMs": 530,
+      "elapsedMs": 284,
       "checks": 4,
       "passedChecks": 4
     },
@@ -106,7 +106,7 @@
       "title": "Desktop: создание, «Ещё», поиск",
       "viewport": "1440×900",
       "ok": true,
-      "elapsedMs": 2212,
+      "elapsedMs": 1620,
       "checks": 4,
       "passedChecks": 4
     },
@@ -115,7 +115,7 @@
       "title": "Дерево: папки, вложенность, создание, reload",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 2646,
+      "elapsedMs": 2082,
       "checks": 12,
       "passedChecks": 12
     },
@@ -124,7 +124,7 @@
       "title": "Корень: меню drawer, новые заметки и коллизии",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1200,
+      "elapsedMs": 812,
       "checks": 3,
       "passedChecks": 3
     },
@@ -133,7 +133,7 @@
       "title": "Заметка: переименовать и переместить",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1457,
+      "elapsedMs": 1296,
       "checks": 5,
       "passedChecks": 5
     },
@@ -142,7 +142,7 @@
       "title": "Папка: переименовать и переместить",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1422,
+      "elapsedMs": 1277,
       "checks": 5,
       "passedChecks": 5
     },
@@ -151,7 +151,7 @@
       "title": "Удаление папок: пустая и непустая",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 2511,
+      "elapsedMs": 2370,
       "checks": 5,
       "passedChecks": 5
     },
@@ -160,7 +160,7 @@
       "title": "Удаление папки с последней заметкой → пусто",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1376,
+      "elapsedMs": 1112,
       "checks": 5,
       "passedChecks": 5
     },
@@ -169,7 +169,7 @@
       "title": "FAB «+»: плашки Заметка/Фото/Видео/Файл",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1802,
+      "elapsedMs": 1191,
       "checks": 7,
       "passedChecks": 7
     },
@@ -178,7 +178,7 @@
       "title": "Вложения: v1→v2, видео из чтения, reload, повтор, Видео",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 3038,
+      "elapsedMs": 1780,
       "checks": 7,
       "passedChecks": 7
     },
@@ -187,7 +187,7 @@
       "title": "Вложения в редакторе: #attach фото, Файл, повтор, reload",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 2113,
+      "elapsedMs": 1561,
       "checks": 7,
       "passedChecks": 7
     },
@@ -196,7 +196,7 @@
       "title": "#edit, ввод текста, удаление embed в чтении",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 3579,
+      "elapsedMs": 2579,
       "checks": 8,
       "passedChecks": 8
     },
@@ -205,7 +205,7 @@
       "title": "Удаление embed в редакторе: алиас, #body, превью, Blob",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 2428,
+      "elapsedMs": 1995,
       "checks": 5,
       "passedChecks": 5
     },
@@ -214,7 +214,7 @@
       "title": "Общий Blob двух заметок: удаление до последней ссылки",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 3703,
+      "elapsedMs": 3131,
       "checks": 4,
       "passedChecks": 4
     },
@@ -223,7 +223,7 @@
       "title": "S3-регрессия: title «Мой заголовок» при attach/remove в чтении",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 2134,
+      "elapsedMs": 1713,
       "checks": 4,
       "passedChecks": 4
     },
@@ -232,7 +232,7 @@
       "title": "Живая новая заметка: пустая, фокус/выделение, sub, ✓→чтение",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 2341,
+      "elapsedMs": 1889,
       "checks": 4,
       "passedChecks": 4
     },
@@ -241,7 +241,34 @@
       "title": "Удаление embed в чтении сохраняет scrollY (не наверх)",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1747,
+      "elapsedMs": 1855,
+      "checks": 3,
+      "passedChecks": 3
+    },
+    {
+      "id": "25",
+      "title": "Свой #ask: confirm/prompt, отмены, Enter, пустое значение",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 1793,
+      "checks": 5,
+      "passedChecks": 5
+    },
+    {
+      "id": "26",
+      "title": "Авто-высота #body, превью под текстом, верхний снап скролла после удаления",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 1338,
+      "checks": 4,
+      "passedChecks": 4
+    },
+    {
+      "id": "27",
+      "title": "Drawer reveal активной заметки + padding-bottom 28px",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 294,
       "checks": 3,
       "passedChecks": 3
     }
@@ -303,9 +330,9 @@
     },
     {
       "scenario": "02 Создание, автосохранение, reload",
-      "step": "ввод уникальных title/body (zephyr8oanxr) → статус «Сохранено» (IndexedDB)",
+      "step": "ввод уникальных title/body (zephyr8pvebd) → статус «Сохранено» (IndexedDB)",
       "ok": true,
-      "detail": "«Сохранено локально» · zephyr8oanxr"
+      "detail": "«Сохранено локально» · zephyr8pvebd"
     },
     {
       "scenario": "02 Создание, автосохранение, reload",
@@ -329,7 +356,7 @@
       "scenario": "03 Ещё: режим, правка, удаление",
       "step": "подготовка: welcome + две новые заметки через UI; перейти в чтение B",
       "ok": true,
-      "detail": "alf-8oanxr, bet-8oanxr"
+      "detail": "alf-8pvebd, bet-8pvebd"
     },
     {
       "scenario": "03 Ещё: режим, правка, удаление",
@@ -389,7 +416,7 @@
       "scenario": "04 Drawer: список, категории, закрытие",
       "step": "#drawer-list .note[data-path]: 2 заметки, ровно одна активная .on с aria-current",
       "ok": true,
-      "detail": "Добро пожаловать | список-8oanxr"
+      "detail": "Добро пожаловать | список-8pvebd"
     },
     {
       "scenario": "04 Drawer: список, категории, закрытие",
@@ -443,7 +470,7 @@
       "scenario": "05 Поиск: посимвольный ввод, clear, входы",
       "step": "pressSequentially: посимвольный ввод сохраняет все символы; фильтр → ровно 1 результат",
       "ok": true,
-      "detail": "12 символов → 1 результат «zephyr8oanxr»"
+      "detail": "12 символов → 1 результат «zephyr8pvebd»"
     },
     {
       "scenario": "05 Поиск: посимвольный ввод, clear, входы",
@@ -497,7 +524,7 @@
       "scenario": "06 Markdown и wikilink",
       "step": ".wikilink — активная <button> на существующую заметку; клик открывает цель",
       "ok": true,
-      "detail": "клик [[Цель-8oanxr]] → цель открыта в чтении"
+      "detail": "клик [[Цель-8pvebd]] → цель открыта в чтении"
     },
     {
       "scenario": "06 Markdown и wikilink",
@@ -509,7 +536,7 @@
       "scenario": "07 Service worker и офлайн",
       "step": "SW: дождаться controller; в Cache Storage есть оболочка, manifest, JS и CSS",
       "ok": true,
-      "detail": "controller=sw.js · lava-own-daa58ce97f9d · 7 URL"
+      "detail": "controller=sw.js · lava-own-0ca3f32084ff · 7 URL"
     },
     {
       "scenario": "07 Service worker и офлайн",
@@ -557,7 +584,7 @@
       "scenario": "09 Desktop: создание, «Ещё», поиск",
       "step": "desktop: #new → ввод → «Сохранено» → online reload читает заметку",
       "ok": true,
-      "detail": "desk-8oanxr"
+      "detail": "desk-8pvebd"
     },
     {
       "scenario": "09 Desktop: создание, «Ещё», поиск",
@@ -671,19 +698,19 @@
       "scenario": "12 Заметка: переименовать и переместить",
       "step": "подготовка: Work/Новая заметка.md с текстом Old; чтение, drawer",
       "ok": true,
-      "detail": "Work/Новая заметка.md · Old-8oanxr"
+      "detail": "Work/Новая заметка.md · Old-8pvebd"
     },
     {
       "scenario": "12 Заметка: переименовать и переместить",
       "step": "#more → #rename-note: prompt «Новое имя заметки», default «Новая заметка»; путь и title обновлены, чтение остаётся",
       "ok": true,
-      "detail": "default=«Новая заметка» → Work/Renamed-8oanxr.md; .reader h1=«Renamed-8oanxr»"
+      "detail": "default=«Новая заметка» → Work/Renamed-8pvebd.md; .reader h1=«Renamed-8pvebd»"
     },
     {
       "scenario": "12 Заметка: переименовать и переместить",
       "step": "#more → #move-note: prompt/default «Work»; переместить в несуществующую Archive/Deep, active читается",
       "ok": true,
-      "detail": "Archive/Deep/Renamed-8oanxr.md · Archive/Deep созданы неявно; пустая Work видна"
+      "detail": "Archive/Deep/Renamed-8pvebd.md · Archive/Deep созданы неявно; пустая Work видна"
     },
     {
       "scenario": "12 Заметка: переименовать и переместить",
@@ -737,7 +764,7 @@
       "scenario": "14 Удаление папок: пустая и непустая",
       "step": "подготовка: корневая Keep + активная Box/Inner/Новая заметка.md (BoxNote)",
       "ok": true,
-      "detail": "Keep (корень) + Box/Inner/Новая заметка.md · BoxNote-8oanxr"
+      "detail": "Keep (корень) + Box/Inner/Новая заметка.md · BoxNote-8pvebd"
     },
     {
       "scenario": "14 Удаление папок: пустая и непустая",
@@ -767,7 +794,7 @@
       "scenario": "15 Удаление папки с последней заметкой → пусто",
       "step": "удалить welcome-заметку → активной остаётся свежайшая LastNote",
       "ok": true,
-      "detail": "welcome удалена; открыта LastNote-8oanxr"
+      "detail": "welcome удалена; открыта LastNote-8pvebd"
     },
     {
       "scenario": "15 Удаление папки с последней заметкой → пусто",
@@ -815,7 +842,7 @@
       "scenario": "16 FAB «+»: плашки Заметка/Фото/Видео/Файл",
       "step": "#new → #new-note создаёт заметку и открывает редактор; после сохранения и reload она читается",
       "ok": true,
-      "detail": "#new-note → редактор → ChipsNote-8oanxr; reload → чтение"
+      "detail": "#new-note → редактор → ChipsNote-8pvebd; reload → чтение"
     },
     {
       "scenario": "16 FAB «+»: плашки Заметка/Фото/Видео/Файл",
@@ -875,7 +902,7 @@
       "scenario": "18 Вложения в редакторе: #attach фото, Файл, повтор, reload",
       "step": "подготовка: #new → #new-note → заметка Media сохранена в редакторе",
       "ok": true,
-      "detail": "Media-8oanxr · редактор, сохранено"
+      "detail": "Media-8pvebd · редактор, сохранено"
     },
     {
       "scenario": "18 Вложения в редакторе: #attach фото, Файл, повтор, reload",
@@ -941,7 +968,7 @@
       "scenario": "19 #edit, ввод текста, удаление embed в чтении",
       "step": "набор текста в #body (pressSequentially после Ctrl+End) → #save → reload: текст и вложение на месте; #edit и × снова в чтении",
       "ok": true,
-      "detail": "набрано «Typed-8oanxr.» (13 симв.); reload → текст + img + #edit + ×"
+      "detail": "набрано «Typed-8pvebd.» (13 симв.); reload → текст + img + #edit + ×"
     },
     {
       "scenario": "19 #edit, ввод текста, удаление embed в чтении",
@@ -995,13 +1022,13 @@
       "scenario": "21 Общий Blob двух заметок: удаление до последней ссылки",
       "step": "подготовка: A с shared.png (blob + embed), B со ссылкой ![[attachments/shared.png]] и своим превью",
       "ok": true,
-      "detail": "SharedA-8oanxr (создала Blob) + SharedB-8oanxr (ссылается на attachments/shared.png); обе читают img"
+      "detail": "SharedA-8pvebd (создала Blob) + SharedB-8pvebd (ссылается на attachments/shared.png); обе читают img"
     },
     {
       "scenario": "21 Общий Blob двух заметок: удаление до последней ссылки",
       "step": "удалить из A: A без embed, но Blob остаётся (B ещё ссылается); «Изображения» показывают только B",
       "ok": true,
-      "detail": "A очищена; Blob жив (249 Б); «Изображения» показывают только SharedB-8oanxr"
+      "detail": "A очищена; Blob жив (249 Б); «Изображения» показывают только SharedB-8pvebd"
     },
     {
       "scenario": "21 Общий Blob двух заметок: удаление до последней ссылки",
@@ -1049,7 +1076,7 @@
       "scenario": "23 Живая новая заметка: пустая, фокус/выделение, sub, ✓→чтение",
       "step": "первый набранный текст заменяет выделение в #title; .note-title/.note-sub пустой заметки = «Пустая заметка · дата»",
       "ok": true,
-      "detail": "ввод «Live-8oanxr» заменил выделение; .note-sub «Пустая заметка · 29.12, 15:19»"
+      "detail": "ввод «Live-8pvebd» заменил выделение; .note-sub «Пустая заметка · 29.12, 16:03»"
     },
     {
       "scenario": "23 Живая новая заметка: пустая, фокус/выделение, sub, ✓→чтение",
@@ -1077,6 +1104,78 @@
     },
     {
       "scenario": "24 Удаление embed в чтении сохраняет scrollY (не наверх)",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "25 Свой #ask: confirm/prompt, отмены, Enter, пустое значение",
+      "step": "confirm: #ask — .ask-card, role=dialog, aria-modal, #ask-text «Удалить заметку?», #ask-cancel «Отмена», #ask-ok «Удалить».danger; отмена кнопкой оставляет заметку",
+      "ok": true,
+      "detail": "свой confirm: .ask-card, role=dialog, aria-modal, text/cancel/ok/danger; #ask-cancel → заметка цела"
+    },
+    {
+      "scenario": "25 Свой #ask: confirm/prompt, отмены, Enter, пустое значение",
+      "step": "confirm отменяется Escape, кликом по фону #ask и Enter на #ask-cancel; каждый раз возвращает false и не удаляет",
+      "ok": true,
+      "detail": "Escape / фон #ask / Enter на #ask-cancel → false, заметка на месте"
+    },
+    {
+      "scenario": "25 Свой #ask: confirm/prompt, отмены, Enter, пустое значение",
+      "step": "prompt новой папки: #ask-input с «Новая папка» в фокусе и выделен; ОК «ОК».primary; Escape отменяет, ввод+Enter создаёт",
+      "ok": true,
+      "detail": "prompt: default «Новая папка» выделен целиком, ОК primary; Escape → null; «AskFolder-8pvebd» + Enter → папка создана"
+    },
+    {
+      "scenario": "25 Свой #ask: confirm/prompt, отмены, Enter, пустое значение",
+      "step": "prompt перемещения: defaultValue = текущая папка; пустое значение валидно — Enter переносит заметку в корень",
+      "ok": true,
+      "detail": "default «AskFolder-8pvebd»; пусто + Enter → Новая заметка.md в корне, title «AskMove-8pvebd»; папка осталась"
+    },
+    {
+      "scenario": "25 Свой #ask: confirm/prompt, отмены, Enter, пустое значение",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "26 Авто-высота #body, превью под текстом, верхний снап скролла после удаления",
+      "step": "новая заметка: #body rows=1, overflow hidden, авто-высота пусто ~84px → одна строка ~28px → длинный текст растёт; внутреннего скролла нет",
+      "ok": true,
+      "detail": "rows=1, overflow=hidden; height 84 → 28 → 753px; scrollHeight≤clientHeight"
+    },
+    {
+      "scenario": "26 Авто-высота #body, превью под текстом, верхний снап скролла после удаления",
+      "step": "#attach photo.png в редакторе: карточка превью сразу под текстом (gap <40px), #body без внутреннего скролла, фокус/курсор в конце; ✓→чтение",
+      "ok": true,
+      "detail": "gap=16px (<40), #body 753px без внутреннего скролла; фокус/курсор в конце; ✓→чтение"
+    },
+    {
+      "scenario": "26 Авто-высота #body, превью под текстом, верхний снап скролла после удаления",
+      "step": ".embed-remove последнего вложения в чтении: при 0<scrollY<120 после удаления scrollY=0, шапка #edit видна; Blob удалён",
+      "ok": true,
+      "detail": "scrollY 60 → 0 при max=36px; .note-top [0…50] в viewport 844; #edit виден; Blob удалён"
+    },
+    {
+      "scenario": "26 Авто-высота #body, превью под текстом, верхний снап скролла после удаления",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "27 Drawer reveal активной заметки + padding-bottom 28px",
+      "step": "подготовка: 25 заметок в IndexedDB; активна 13-я по title «Note 12 Active», страница прокручена на 220px",
+      "ok": true,
+      "detail": "25 заметок; активна «Note 12 Active»; window.scrollY=220, max=784px"
+    },
+    {
+      "scenario": "27 Drawer reveal активной заметки + padding-bottom 28px",
+      "step": "открытие drawer: .drawer-list прокручивается к активной .note.on (в центре видимой зоны), padding-bottom 28px, window.scrollY остаётся 220",
+      "ok": true,
+      "detail": "scrollTop=367, active center offset=0px, padding-bottom=28px; window.scrollY=220 (220 сохранён)"
+    },
+    {
+      "scenario": "27 Drawer reveal активной заметки + padding-bottom 28px",
       "step": "console errors=0 / pageerrors=0",
       "ok": true,
       "detail": "console=0, pageerror=0"

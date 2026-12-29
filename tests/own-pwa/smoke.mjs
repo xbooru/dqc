@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * Lava Own v0.7 — e2e smoke: чтение/редактор/поиск/SW, папки, вложения, #edit/удаление, живые заметки (playwright-core + Chrome).
+ * Lava Own v0.7.1 — e2e smoke: чтение/редактор/поиск/SW, папки, вложения, #edit/удаление, живые заметки (playwright-core + Chrome).
  *
  * Запуск из корня репозитория:
  *   node tests/own-pwa/smoke.mjs [--out <dir>]
  *
  * По умолчанию сам поднимает статический сервер для own-pwa-dist на 127.0.0.1:0
- * (случайный свободный порт), гоняет 24 изолированных сценария (22 мобильных
+ * (случайный свободный порт), гоняет 27 изолированных сценариев (25 мобильных
  * 390×844 и 2 desktop 1440×900) и пишет report.md / report.json / screens/*.png
  * в tests/own-pwa. --out <dir> меняет каталог артефактов (внутри него — screens/).
  * Перед прогоном старые PNG в screens/ и fail-*.png очищаются; exit code 1, если
@@ -22,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..', '..');
-const HELP = 'Lava Own v0.7 e2e smoke\n\n  node tests/own-pwa/smoke.mjs [--out <dir>]\n\n  --out <dir>  каталог отчётов и screens/ (по умолчанию tests/own-pwa)\n  -h, --help   эта справка\n\n  env: OWN_DIST, OWN_CHROME, OWN_PLAYWRIGHT (необязательно)\n';
+const HELP = 'Lava Own v0.7.1 e2e smoke\n\n  node tests/own-pwa/smoke.mjs [--out <dir>]\n\n  --out <dir>  каталог отчётов и screens/ (по умолчанию tests/own-pwa)\n  -h, --help   эта справка\n\n  env: OWN_DIST, OWN_CHROME, OWN_PLAYWRIGHT (необязательно)\n';
 const argv = process.argv.slice(2);
 if (argv.includes('--help') || argv.includes('-h')) { console.log(HELP); process.exit(0); }
 let outArg = null;
@@ -169,26 +169,34 @@ async function openDrawer(page) {
   await page.locator('#menu').click();
   await page.locator('#drawer').waitFor({ state: 'visible' });
 }
-/** Один ожидаемый prompt/confirm: info = {type,message,defaultValue}; value undefined → голый accept()/dismiss(). */
+/** Свой модал #ask: info = {type,message,defaultValue,okText,danger,cancelText,role,ariaModal}; value для prompt. */
 async function dialogAction(page, action, { accept = true, value } = {}) {
-  let resolveInfo, rejectInfo;
-  const got = new Promise((res, rej) => { resolveInfo = res; rejectInfo = rej; });
-  const handler = async (dialog) => {
-    try {
-      const info = { type: dialog.type(), message: dialog.message(), defaultValue: dialog.type() === 'prompt' ? dialog.defaultValue() : '' };
-      if (!accept) await dialog.dismiss();
-      else if (value === undefined) await dialog.accept();
-      else await dialog.accept(String(value));
-      resolveInfo(info);
-    } catch (e) { rejectInfo(e); }
-  };
-  page.once('dialog', handler);
-  let timer;
-  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`диалог не появился за ${T.confirm} мс`)), T.confirm); });
-  try {
-    await action();
-    return await Promise.race([got, timeout]);
-  } finally { clearTimeout(timer); page.off('dialog', handler); }
+  await action();
+  const ask = page.locator('#ask');
+  await ask.waitFor({ state: 'visible', timeout: T.confirm });
+  const info = await page.evaluate(() => {
+    const host = document.querySelector('#ask');
+    const input = document.querySelector('#ask-input');
+    const ok = document.querySelector('#ask-ok');
+    const cancel = document.querySelector('#ask-cancel');
+    return {
+      type: input ? 'prompt' : 'confirm',
+      message: (document.querySelector('#ask-text')?.textContent || '').trim(),
+      defaultValue: input?.value ?? '',
+      okText: (ok?.textContent || '').trim(),
+      danger: !!ok?.classList.contains('danger'),
+      primary: !!ok?.classList.contains('primary'),
+      cancelText: (cancel?.textContent || '').trim(),
+      role: host?.getAttribute('role') || '',
+      ariaModal: host?.getAttribute('aria-modal') || '',
+      card: !!host?.querySelector('.ask-card'),
+    };
+  });
+  if (info.type === 'prompt' && accept && value !== undefined) await page.locator('#ask-input').fill(String(value));
+  if (accept) await page.locator('#ask-ok').click();
+  else await page.locator('#ask-cancel').click();
+  await ask.waitFor({ state: 'detached', timeout: T.confirm });
+  return info;
 }
 async function withConfirm(page, accept) {
   return dialogAction(page, () => page.locator('#delete').click(), { accept });
@@ -2262,7 +2270,7 @@ async function scrollRemoveRead({ page }) {
   const body = `# ${title}\n\n${long}`;
   if (!await step('подготовка: длинная заметка Scroll; #attach photo.png в редакторе → preview; ✓→чтение с img blob: и высокой страницей', async () => {
     await go(page);
-    await createViaUI(page, title, body);
+    await createViaUI(page, title, '');
     const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: T.action }), page.locator('#attach').click()]);
     await chooser.setFiles({ name: 'photo.png', mimeType: 'image/png', buffer: PNG });
     await page.waitForFunction(() => {
@@ -2270,6 +2278,8 @@ async function scrollRemoveRead({ page }) {
       const img = el?.querySelector('.embed-body img.embed-media');
       return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.naturalWidth > 0;
     }, undefined, { timeout: T.nav });
+    await page.locator('#body').fill(body);
+    await waitSaved(page);
     eq(await page.locator('#body').inputValue(), body, '#body в редакторе без токена');
     await saveToReading(page);
     await page.waitForFunction(() => {
@@ -2304,6 +2314,241 @@ async function scrollRemoveRead({ page }) {
   });
 }
 
+/* ───────────────────────── v0.7.1: #ask, авто-высота, верхний снап скролла, reveal в drawer ───────────────────────── */
+
+async function askModalFlow({ page }) {
+  const folder = 'AskFolder-' + RUN;
+  const moveTitle = 'AskMove-' + RUN;
+  if (!await step('confirm: #ask — .ask-card, role=dialog, aria-modal, #ask-text «Удалить заметку?», #ask-cancel «Отмена», #ask-ok «Удалить».danger; отмена кнопкой оставляет заметку', async () => {
+    await go(page);
+    await page.locator('#more').click();
+    await page.locator('#more-menu').waitFor({ state: 'visible' });
+    await page.locator('#delete').click();
+    await page.locator('#ask').waitFor({ state: 'visible' });
+    const m = await page.evaluate(() => {
+      const q = (s) => document.querySelector(s);
+      return { role: q('#ask')?.getAttribute('role'), aria: q('#ask')?.getAttribute('aria-modal'), card: !!q('.ask-card'), text: q('#ask-text')?.textContent, input: !!q('#ask-input'), cancel: q('#ask-cancel')?.textContent?.trim(), ok: q('#ask-ok')?.textContent?.trim(), danger: q('#ask-ok')?.classList.contains('danger') };
+    });
+    eq(m.role, 'dialog', 'role #ask'); eq(m.aria, 'true', 'aria-modal'); assert(m.card, '.ask-card не найден');
+    eq(m.text, 'Удалить заметку?', '#ask-text'); eq(m.input, false, '#ask-input в confirm'); eq(m.cancel, 'Отмена', '#ask-cancel'); eq(m.ok, 'Удалить', '#ask-ok'); assert(m.danger, '#ask-ok не .danger');
+    await page.locator('#ask-cancel').click();
+    await page.locator('#ask').waitFor({ state: 'detached' });
+    await page.keyboard.press('Escape');
+    await page.locator('#more-menu').waitFor({ state: 'hidden' });
+    assert(await page.locator('.reader').isVisible(), '.reader пропал после отмены');
+    eq(await text(page, '.reader h1'), 'Добро пожаловать', 'заметка после отмены');
+    return 'свой confirm: .ask-card, role=dialog, aria-modal, text/cancel/ok/danger; #ask-cancel → заметка цела';
+  })) return;
+
+  if (!await step('confirm отменяется Escape, кликом по фону #ask и Enter на #ask-cancel; каждый раз возвращает false и не удаляет', async () => {
+    for (const kind of ['Escape', 'background', 'EnterOnCancel']) {
+      await page.locator('#more').click();
+      await page.locator('#more-menu').waitFor({ state: 'visible' });
+      await page.locator('#delete').click();
+      await page.locator('#ask').waitFor({ state: 'visible' });
+      if (kind === 'Escape') await page.keyboard.press('Escape');
+      else if (kind === 'background') await page.locator('#ask').click({ position: { x: 6, y: 6 } });
+      else { await page.locator('#ask-cancel').focus(); await page.keyboard.press('Enter'); }
+      await page.locator('#ask').waitFor({ state: 'detached' });
+      await page.keyboard.press('Escape');
+      await page.locator('#more-menu').waitFor({ state: 'hidden' });
+      eq(await text(page, '.reader h1'), 'Добро пожаловать', `заметка после отмены (${kind})`);
+    }
+    return 'Escape / фон #ask / Enter на #ask-cancel → false, заметка на месте';
+  })) return;
+
+  if (!await step('prompt новой папки: #ask-input с «Новая папка» в фокусе и выделен; ОК «ОК».primary; Escape отменяет, ввод+Enter создаёт', async () => {
+    await openDrawer(page);
+    await page.locator('#drawer-more').click();
+    await page.locator('#drawer-menu').waitFor({ state: 'visible' });
+    await page.locator('#new-root-folder').click();
+    await page.locator('#ask').waitFor({ state: 'visible' });
+    const p = await page.evaluate(() => {
+      const i = document.querySelector('#ask-input'); const ok = document.querySelector('#ask-ok');
+      return { val: i?.value, active: document.activeElement?.id, start: i?.selectionStart, end: i?.selectionEnd, text: document.querySelector('#ask-text')?.textContent, ok: ok?.textContent?.trim(), primary: ok?.classList.contains('primary'), danger: ok?.classList.contains('danger') };
+    });
+    eq(p.text, 'Имя новой папки', '#ask-text prompt'); eq(p.val, 'Новая папка', 'defaultValue'); eq(p.active, 'ask-input', 'фокус prompt'); eq(p.start, 0, 'selectionStart'); eq(p.end, 'Новая папка'.length, 'выделен defaultValue');
+    eq(p.ok, 'ОК', 'кнопка OK'); assert(p.primary && !p.danger, 'ОК не .primary');
+    await page.keyboard.press('Escape');
+    await page.locator('#ask').waitFor({ state: 'detached' });
+    eq(await page.locator(`.folder-row[data-folder="${folder}"]`).count(), 0, 'папка создана после Escape');
+    await page.locator('#drawer-more').click();
+    await page.locator('#drawer-menu').waitFor({ state: 'visible' });
+    await page.locator('#new-root-folder').click();
+    await page.locator('#ask').waitFor({ state: 'visible' });
+    await page.locator('#ask-input').fill(folder);
+    await page.keyboard.press('Enter');
+    await page.locator('#ask').waitFor({ state: 'detached' });
+    await page.locator(`.folder-row[data-folder="${folder}"]`).waitFor({ state: 'visible' });
+    return `prompt: default «${p.val}» выделен целиком, ОК primary; Escape → null; «${folder}» + Enter → папка создана`;
+  })) return;
+
+  await step('prompt перемещения: defaultValue = текущая папка; пустое значение валидно — Enter переносит заметку в корень', async () => {
+    await page.locator(`.row-more[data-folder="${folder}"]`).click();
+    await page.locator('#folder-menu').waitFor({ state: 'visible' });
+    await page.locator('#folder-new-note').click();
+    await waitNewEditor(page);
+    await page.locator('#title').fill(moveTitle);
+    await page.locator('#body').fill('Текст для переноса в корень.');
+    await waitSaved(page);
+    await saveToReading(page);
+    await openDrawer(page);
+    eq(await noteTitle(page), moveTitle, 'новая заметка в папке активна');
+    await page.keyboard.press('Escape');
+    await page.locator('#drawer').waitFor({ state: 'hidden' });
+    await page.locator('#more').click();
+    await page.locator('#more-menu').waitFor({ state: 'visible' });
+    await page.locator('#move-note').click();
+    await page.locator('#ask').waitFor({ state: 'visible' });
+    const p = await page.evaluate(() => ({ val: document.querySelector('#ask-input')?.value, text: document.querySelector('#ask-text')?.textContent }));
+    eq(p.text, 'Куда переместить? (папка; пусто — корень)', '#ask-text move'); eq(p.val, folder, 'defaultValue = текущая папка');
+    await page.locator('#ask-input').fill('');
+    eq(await page.locator('#ask-input').inputValue(), '', 'пустое значение #ask-input');
+    await page.keyboard.press('Enter');
+    await page.locator('#ask').waitFor({ state: 'detached' });
+    await page.waitForFunction((t) => document.querySelector('.reader h1')?.textContent?.trim() === t, moveTitle, { timeout: T.action });
+    await openDrawer(page);
+    const rootNote = page.locator('#drawer-list .note[data-path="Новая заметка.md"]');
+    await rootNote.waitFor({ state: 'visible' });
+    eq((await rootNote.locator('.note-title').innerText()).trim(), moveTitle, 'title в корне');
+    eq(await page.locator('#drawer-list .note.on').getAttribute('data-path'), 'Новая заметка.md', 'активная после переноса в корень');
+    eq(await page.locator(`#drawer-list .note[data-path="${folder}/Новая заметка.md"]`).count(), 0, 'старый путь остался');
+    assert(await page.locator(`.folder-row[data-folder="${folder}"]`).isVisible(), 'папка пропала после переноса');
+    return `default «${p.val}»; пусто + Enter → Новая заметка.md в корне, title «${moveTitle}»; папка осталась`;
+  });
+}
+
+async function autoGrowTopScroll({ page }) {
+  const title = 'AutoGrow-' + RUN;
+  const oneLine = 'Однострочный текст.';
+  const paragraphs = Array.from({ length: 14 }, (_, i) => `Строка авто-высоты ${i + 1}.`).join('\n\n');
+  if (!await step('новая заметка: #body rows=1, overflow hidden, авто-высота пусто ~84px → одна строка ~28px → длинный текст растёт; внутреннего скролла нет', async () => {
+    await go(page);
+    await openNewChips(page);
+    await page.locator('#new-note').click();
+    await waitNewEditor(page);
+    const measure = () => page.evaluate(() => { const b = document.querySelector('#body'); const cs = getComputedStyle(b); return { h: b.getBoundingClientRect().height, sh: b.scrollHeight, ch: b.clientHeight, overflow: cs.overflowY, rows: b.getAttribute('rows') }; });
+    const empty = await measure();
+    eq(empty.rows, '1', 'rows'); eq(empty.overflow, 'hidden', 'overflow-y');
+    assert(empty.h >= 76 && empty.h <= 100, `высота пустого #body: ${empty.h}px`); assert(empty.sh <= empty.ch + 1, `внутренний скролл пустого: ${empty.sh}/${empty.ch}`);
+    await page.locator('#title').fill(title);
+    await page.locator('#body').fill(oneLine);
+    const one = await measure();
+    assert(one.h >= 24 && one.h <= 36, `высота однострочного #body: ${one.h}px`); assert(one.sh <= one.ch + 1, `внутренний скролл строки: ${one.sh}/${one.ch}`);
+    await page.locator('#body').fill(paragraphs);
+    const long = await measure();
+    assert(long.h > 300, `длинный #body не вырос: ${long.h}px`); assert(long.sh <= long.ch + 1, `внутренний скролл длинного: ${long.sh}/${long.ch}`);
+    await waitSaved(page);
+    return `rows=1, overflow=${long.overflow}; height ${empty.h.toFixed(0)} → ${one.h.toFixed(0)} → ${long.h.toFixed(0)}px; scrollHeight≤clientHeight`;
+  })) return;
+
+  if (!await step('#attach photo.png в редакторе: карточка превью сразу под текстом (gap <40px), #body без внутреннего скролла, фокус/курсор в конце; ✓→чтение', async () => {
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: T.action }), page.locator('#attach').click()]);
+    await chooser.setFiles({ name: 'photo.png', mimeType: 'image/png', buffer: PNG });
+    await page.waitForFunction(() => {
+      const el = document.querySelector('#editor-embeds .embed[data-embed="attachments/photo.png"]');
+      const img = el?.querySelector('.embed-body img.embed-media');
+      return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.complete && img.naturalWidth > 0;
+    }, undefined, { timeout: T.nav });
+    await page.waitForFunction(() => {
+      const b = document.querySelector('#body'); const e = document.querySelector('#editor-embeds .embed');
+      return !!b && !!e && e.getBoundingClientRect().top - b.getBoundingClientRect().bottom < 40;
+    }, undefined, { timeout: T.nav });
+    const g = await page.evaluate(() => {
+      const b = document.querySelector('#body'); const br = b.getBoundingClientRect(); const er = document.querySelector('#editor-embeds .embed').getBoundingClientRect();
+      return { gap: er.top - br.bottom, sh: b.scrollHeight, ch: b.clientHeight, h: br.height, id: document.activeElement?.id, end: b.selectionEnd, len: b.value.length };
+    });
+    assert(g.gap >= 0 && g.gap < 40, `gap textarea→embed: ${g.gap}px`); assert(g.sh <= g.ch + 1, `внутренний скролл после attach: ${g.sh}/${g.ch}`);
+    eq(g.id, 'body', 'фокус #body после attach'); eq(g.end, g.len, 'курсор в конце #body');
+    await saveToReading(page);
+    await page.waitForFunction(() => {
+      const el = document.querySelector('.reader .embed[data-embed="attachments/photo.png"]');
+      const img = el?.querySelector('.embed-body img.embed-media');
+      return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.naturalWidth > 0;
+    }, undefined, { timeout: T.nav });
+    return `gap=${g.gap.toFixed(0)}px (<40), #body ${g.h.toFixed(0)}px без внутреннего скролла; фокус/курсор в конце; ✓→чтение`;
+  })) return;
+
+  await step('.embed-remove последнего вложения в чтении: при 0<scrollY<120 после удаления scrollY=0, шапка #edit видна; Blob удалён', async () => {
+    const btn = page.locator('.reader .embed-remove[data-embed="attachments/photo.png"]');
+    await page.evaluate(() => window.scrollTo(0, 60));
+    await page.waitForFunction(() => window.scrollY === 60, undefined, { timeout: T.action });
+    const vis = await btn.evaluate((el) => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, vh: innerHeight }; });
+    assert(vis.top >= 0 && vis.bottom <= vis.vh, `× не видна при scrollY=60: ${JSON.stringify(vis)}`);
+    const info = await dialogAction(page, () => btn.click(), { accept: true });
+    eq(info.message, 'Удалить вложение «photo.png»?', 'confirm'); eq(info.okText, 'Удалить', 'okText'); assert(info.danger, 'confirm удаления не danger');
+    await page.waitForFunction(() => {
+      const embed = document.querySelector('.reader .embed[data-embed="attachments/photo.png"]');
+      const max = document.documentElement.scrollHeight - innerHeight;
+      return !embed && max > 0 && window.scrollY === 0;
+    }, undefined, { timeout: T.nav });
+    const st = await page.evaluate(() => {
+      const top = document.querySelector('.note-top').getBoundingClientRect();
+      return { y: window.scrollY, max: document.documentElement.scrollHeight - innerHeight, top: top.top, bottom: top.bottom, vh: innerHeight, edit: !!document.querySelector('#edit'), reader: !!document.querySelector('.reader') };
+    });
+    eq(st.y, 0, 'scrollY после удаления последнего вложения');
+    assert(st.max > 0 && st.max < 120, `max после удаления должен быть 0<max<120: ${st.max}`);
+    assert(st.top >= 0 && st.bottom <= st.vh, `шапка не видна: ${JSON.stringify(st)}`);
+    assert(st.edit && st.reader, '#edit/.reader пропали после удаления');
+    const db = await idbInspect(page, ['attachments/photo.png']);
+    assert(!db.blobs['attachments/photo.png'].ok, 'Blob не удалён');
+    return `scrollY 60 → 0 при max=${st.max.toFixed(0)}px; .note-top [${st.top.toFixed(0)}…${st.bottom.toFixed(0)}] в viewport ${st.vh}; #edit виден; Blob удалён`;
+  });
+}
+
+async function drawerRevealFlow({ page }) {
+  const activeTitle = 'Note 12 Active';
+  if (!await step('подготовка: 25 заметок в IndexedDB; активна 13-я по title «Note 12 Active», страница прокручена на 220px', async () => {
+    await page.goto(base + '__blank', { waitUntil: 'load' });
+    await page.evaluate(async () => {
+      const now = Date.now();
+      const notes = [];
+      for (let i = 1; i <= 24; i++) {
+        const n = String(i).padStart(2, '0');
+        notes.push({ path: `n${n}.md`, title: `Note ${n}`, body: `# Note ${n}\n\nКороткая заметка ${n}.`, tags: [], attachments: [], createdAt: now - i * 1000, updatedAt: now - i * 1000 });
+      }
+      const long = Array.from({ length: 30 }, (_, i) => `Строка активной заметки ${i + 1}.`).join('\n\n');
+      notes.push({ path: 'active.md', title: 'Note 12 Active', body: `# Note 12 Active\n\n${long}`, tags: [], attachments: [], createdAt: now, updatedAt: now });
+      await new Promise((res, rej) => {
+        const req = indexedDB.open('lava-own-core', 1);
+        req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('vault')) req.result.createObjectStore('vault'); };
+        req.onerror = () => rej(req.error);
+        req.onsuccess = () => {
+          const db = req.result; const tx = db.transaction('vault', 'readwrite');
+          tx.objectStore('vault').put({ version: 1, notes }, 'current');
+          tx.oncomplete = () => { db.close(); res(); };
+          tx.onerror = () => rej(tx.error);
+        };
+      });
+    });
+    await go(page);
+    eq(await text(page, '#app .reader h1'), activeTitle, 'активная заметка');
+    const dims = await page.evaluate(() => ({ max: document.documentElement.scrollHeight - innerHeight }));
+    assert(dims.max > 220, `страница не прокручивается: ${JSON.stringify(dims)}`);
+    await page.evaluate(() => window.scrollTo(0, 220));
+    await page.waitForFunction(() => window.scrollY === 220, undefined, { timeout: T.action });
+    return `25 заметок; активна «${activeTitle}»; window.scrollY=220, max=${Math.round(dims.max)}px`;
+  })) return;
+
+  await step('открытие drawer: .drawer-list прокручивается к активной .note.on (в центре видимой зоны), padding-bottom 28px, window.scrollY остаётся 220', async () => {
+    await page.locator('#menu').evaluate((el) => el.click());
+    await page.locator('#drawer').waitFor({ state: 'visible' });
+    await page.waitForFunction((t) => document.querySelector('#drawer-list .note.on .note-title')?.textContent?.trim() === t, activeTitle, { timeout: T.action });
+    await page.waitForFunction(() => {
+      const l = document.querySelector('#drawer-list'); const a = l?.querySelector('.note.on'); if (!l || !a) return false;
+      const lr = l.getBoundingClientRect(); const ar = a.getBoundingClientRect(); return ar.top >= lr.top - 1 && ar.bottom <= lr.bottom + 1;
+    }, undefined, { timeout: T.action });
+    const info = await page.evaluate(() => {
+      const l = document.querySelector('#drawer-list'); const a = l.querySelector('.note.on'); const lr = l.getBoundingClientRect(); const ar = a.getBoundingClientRect();
+      return { scrollTop: l.scrollTop, pad: getComputedStyle(l).paddingBottom, windowY: window.scrollY, listCenter: (lr.top + lr.bottom) / 2, activeCenter: (ar.top + ar.bottom) / 2, activeTitle: a.querySelector('.note-title')?.textContent?.trim(), visible: ar.top >= lr.top - 1 && ar.bottom <= lr.bottom + 1 };
+    });
+    eq(info.activeTitle, activeTitle, 'активная в drawer'); eq(info.pad, '28px', 'padding-bottom .drawer-list');
+    assert(info.scrollTop > 0, `.drawer-list не прокручен: ${info.scrollTop}`); assert(info.visible, 'активная заметка не попала в видимую зону .drawer-list');
+    assert(Math.abs(info.windowY - 220) <= 1, `window.scrollY изменился: ${info.windowY}`); assert(Math.abs(info.activeCenter - info.listCenter) <= 45, `активная не в центре: offset=${Math.round(info.activeCenter - info.listCenter)}px`);
+    return `scrollTop=${Math.round(info.scrollTop)}, active center offset=${Math.round(info.activeCenter - info.listCenter)}px, padding-bottom=${info.pad}; window.scrollY=${info.windowY} (220 сохранён)`;
+  });
+}
+
 const SCENARIOS = [
   { id: '01', title: 'Первая загрузка', viewport: MOBILE, fn: firstLoad },
   { id: '02', title: 'Создание, автосохранение, reload', viewport: MOBILE, fn: createReload },
@@ -2329,6 +2574,9 @@ const SCENARIOS = [
   { id: '22', title: 'S3-регрессия: title «Мой заголовок» при attach/remove в чтении', viewport: MOBILE, fn: titleReadingRegression },
   { id: '23', title: 'Живая новая заметка: пустая, фокус/выделение, sub, ✓→чтение', viewport: MOBILE, fn: liveNewNote },
   { id: '24', title: 'Удаление embed в чтении сохраняет scrollY (не наверх)', viewport: MOBILE, fn: scrollRemoveRead },
+  { id: '25', title: 'Свой #ask: confirm/prompt, отмены, Enter, пустое значение', viewport: MOBILE, fn: askModalFlow },
+  { id: '26', title: 'Авто-высота #body, превью под текстом, верхний снап скролла после удаления', viewport: MOBILE, fn: autoGrowTopScroll },
+  { id: '27', title: 'Drawer reveal активной заметки + padding-bottom 28px', viewport: MOBILE, fn: drawerRevealFlow },
 ];
 
 async function runScenario(s) {
@@ -2408,7 +2656,7 @@ async function runAll() {
 
 function renderMarkdown(r) {
   const lines = [
-    '# Lava Own v0.7 — e2e smoke', '',
+    '# Lava Own v0.7.1 — e2e smoke', '',
     `- Запуск: ${r.startedAt}`, `- Длительность: ${(r.durationMs / 1000).toFixed(2)} с`,
     `- Сборка: ${r.dist}`, `- Итог: PASS ${r.counts.passed} / FAIL ${r.counts.failed}; сценариев PASS ${r.counts.scenariosPassed}/${r.counts.scenarios}`,
     `- Скриншоты: ${r.screenshots.join(', ') || '—'}`, '',
@@ -2443,7 +2691,7 @@ finally {
     const passed = checks.filter((c) => c.ok).length;
     const failed = checks.length - passed;
     const report = {
-      suite: 'Lava Own v0.7 e2e smoke', startedAt, durationMs, dist: DIST, base, browser: CHROME,
+      suite: 'Lava Own v0.7.1 e2e smoke', startedAt, durationMs, dist: DIST, base, browser: CHROME,
       counts: { scenarios: scenarioRuns.length, scenariosPassed: scenarioRuns.filter((s) => s.ok).length, checks: checks.length, passed, failed },
       screenshots: shots.map(rel), scenarios: scenarioRuns, checks,
     };
