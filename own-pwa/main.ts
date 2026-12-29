@@ -42,7 +42,6 @@ let embedDone: Promise<void> = Promise.resolve();
 let focusTitleOnce = false;
 
 const esc = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]!));
-const plain = (body: string) => body.replace(/^---[\s\S]*?---\s*/u, '').replace(/^#{1,6}\s+/gm, '').replace(/\s+/g, ' ').trim();
 
 /** Скрытый input для плашек «Фото/Видео/Файл» у FAB «+»; accept меняется под выбранный чип. */
 const picker = document.createElement('input');
@@ -91,12 +90,6 @@ function remapExpanded(from: string, to: string): void {
   }
   expanded.clear();
   for (const folder of next) expanded.add(folder);
-}
-/** "Архив/2026" → "Архив/2026"; "" → корень; null — путь с «.»/«..». */
-function normalizeRel(value: string): string | null {
-  const parts = value.trim().replace(/\\/g, '/').split('/').map((part) => part.trim()).filter((part) => part !== '');
-  if (parts.some((part) => part === '.' || part === '..')) return null;
-  return parts.join('/');
 }
 /** Имя одного сегмента пути (без слэшей); null — некорректное или пустое. */
 function leafName(value: string, stripMd: boolean): string | null {
@@ -153,6 +146,20 @@ function plainBody(body: string): string {
   return out.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\n+$/, '');
 }
 
+/** Сниппет поиска: чистый текст без embed-токенов и markdown; найденное совпадение оборачивается в <mark>. */
+function searchSnippet(body: string, q: string): string {
+  const text = plainBody(body).replace(/[#*_`>\[\]()~|]/g, ' ').replace(/\s+/g, ' ').trim();
+  const needle = q.trim().toLocaleLowerCase();
+  const at = needle ? text.toLocaleLowerCase().indexOf(needle) : -1;
+  const from = at > 48 ? at - 48 : 0;
+  const win = text.slice(from, from + 120);
+  const hit = needle ? win.toLocaleLowerCase().indexOf(needle) : -1;
+  const lead = from > 0 ? '…' : '';
+  const trail = from + 120 < text.length ? '…' : '';
+  if (hit < 0) return esc(lead + win + trail);
+  return `${esc(lead + win.slice(0, hit))}<mark>${esc(win.slice(hit, hit + needle.length))}</mark>${esc(win.slice(hit + needle.length) + trail)}`;
+}
+
 /** Markdown из DOM редактора: textarea-блоки и embed-блоки строго в их текущем порядке. */
 function readEditorBlocks(): string {
   const root = app.querySelector<HTMLElement>('#editor-blocks');
@@ -184,6 +191,14 @@ function focusBodyEnd(bodyEl: HTMLTextAreaElement): void {
 function autoGrow(bodyEl: HTMLTextAreaElement): void {
   bodyEl.style.height = 'auto';
   bodyEl.style.height = `${bodyEl.scrollHeight}px`;
+}
+
+/** После вложения: доскроллить так, чтобы новый блок не прятался под доком/FAB (с учётом открытой клавиатуры). */
+function revealBlock(el: Element, until?: Element | null): void {
+  const vv = window.visualViewport;
+  const visibleBottom = vv ? vv.height + vv.offsetTop : window.innerHeight;
+  const overlap = (until ?? el).getBoundingClientRect().bottom - (visibleBottom - 98);
+  if (overlap > 0) window.scrollBy({ top: overlap + 10, behavior: 'smooth' });
 }
 
 /** Дождаться раскладки медиа (img.decode / loadedmetadata), чтобы scrollIntoView и scrollTo считали финальные высоты. */
@@ -434,7 +449,7 @@ function openSearch(): void {
   renderLayers();
 }
 
-type AskOptions = { prompt?: boolean; defaultValue?: string; okText?: string; danger?: boolean };
+type AskOptions = { prompt?: boolean; defaultValue?: string; okText?: string; danger?: boolean; choices?: { value: string; label: string }[] };
 
 /**
  * Свой confirm/prompt в светлой карточке поверх всех слоёв (вместо системных диалогов).
@@ -443,6 +458,8 @@ type AskOptions = { prompt?: boolean; defaultValue?: string; okText?: string; da
 function uiAsk(message: string, opts: AskOptions = {}): Promise<string | boolean | null> {
   return new Promise((resolve) => {
     const askPrompt = !!opts.prompt;
+    const choices = opts.choices;
+    let picked = opts.defaultValue ?? choices?.[0]?.value ?? '';
     const host = document.createElement('div');
     host.id = 'ask';
     host.className = 'ask';
@@ -451,13 +468,18 @@ function uiAsk(message: string, opts: AskOptions = {}): Promise<string | boolean
     host.setAttribute('aria-labelledby', 'ask-text');
     host.innerHTML = `<div class="ask-card">
         <p class="ask-text" id="ask-text">${esc(message)}</p>
-        ${askPrompt ? `<input class="ask-input" id="ask-input" type="text" value="${esc(opts.defaultValue ?? '')}" autocomplete="off" enterkeyhint="done" aria-label="Значение" />` : ''}
+        ${choices ? `<div class="ask-list" role="radiogroup" aria-labelledby="ask-text">${choices.map((c) => `<button type="button" class="ask-radio${c.value === picked ? ' on' : ''}" role="radio" aria-checked="${c.value === picked}" data-value="${esc(c.value)}"><span class="ask-radio-dot"></span><span>${esc(c.label)}</span></button>`).join('')}</div>`
+          : askPrompt ? `<input class="ask-input" id="ask-input" type="text" value="${esc(opts.defaultValue ?? '')}" autocomplete="off" enterkeyhint="done" aria-label="Значение" />` : ''}
         <div class="ask-actions">
           <button type="button" class="ask-btn" id="ask-cancel">Отмена</button>
           <button type="button" class="ask-btn ${opts.danger ? 'danger' : 'primary'}" id="ask-ok">${esc(opts.okText ?? 'ОК')}</button>
         </div>
       </div>`;
     const input = host.querySelector<HTMLInputElement>('#ask-input');
+    host.querySelectorAll<HTMLButtonElement>('.ask-radio').forEach((button) => button.addEventListener('click', () => {
+      picked = button.dataset.value ?? '';
+      host.querySelectorAll<HTMLButtonElement>('.ask-radio').forEach((other) => { other.classList.toggle('on', other === button); other.setAttribute('aria-checked', String(other === button)); });
+    }));
     let settled = false;
     const close = (value: string | boolean | null) => {
       if (settled) return;
@@ -466,8 +488,8 @@ function uiAsk(message: string, opts: AskOptions = {}): Promise<string | boolean
       host.remove();
       resolve(value);
     };
-    const accept = () => close(askPrompt ? input?.value ?? '' : true);
-    const cancel = () => close(askPrompt ? null : false);
+    const accept = () => close(choices ? picked : askPrompt ? input?.value ?? '' : true);
+    const cancel = () => close(askPrompt || choices ? null : false);
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); cancel(); return; }
       if (event.key !== 'Enter' || event.isComposing) return;
@@ -536,11 +558,11 @@ function searchResultsHtml(): string {
     return `<div class="search-empty" id="search-empty"><strong>${empty}</strong><span>${hint}</span></div>`;
   }
   return notes.map((note) => {
-    const snippet = plain(note.body).slice(0, 110);
+    const snippet = searchSnippet(note.body, query);
     return `<button class="search-result" data-path="${esc(note.path)}">
         <span class="search-result-title">${esc(note.title)}</span>
         ${note.path !== `${note.title}.md` ? `<span class="search-result-path">${esc(note.path)}</span>` : ''}
-        ${snippet ? `<span class="search-result-snippet">${esc(snippet)}</span>` : ''}
+        ${snippet ? `<span class="search-result-snippet">${snippet}</span>` : ''}
       </button>`;
   }).join('');
 }
@@ -662,7 +684,7 @@ function renderLayers(): void {
         <div class="menu-sep" role="separator"></div>
         <button class="menu-row" id="rename-note" role="menuitem" data-action="rename">${icons.pencil}<span>Переименовать</span></button>
         <button class="menu-row" id="move-note" role="menuitem" data-action="move">${icons.move}<span>Переместить</span></button>
-        <button class="menu-row" id="more-search" role="menuitem" data-action="search">${icons.search}<span>Найти</span></button>
+        <button class="menu-row" id="more-search" role="menuitem" data-action="search">${icons.search}<span>Искать везде</span></button>
         <div class="menu-sep" role="separator"></div>
         <button class="menu-row danger" id="delete" role="menuitem" data-action="delete">${icons.trash}<span>Удалить файл</span></button>
       </div>`;
@@ -809,13 +831,14 @@ async function toggleMode(): Promise<void> {
 async function deleteActive(): Promise<void> {
   const path = activePath;
   if (!path || !core.get(path)) return;
+  moreOpen = false;
+  renderLayers();
   if (!(await uiAsk('Удалить заметку?', { okText: 'Удалить', danger: true }))) return;
   clearTimeout(saveTimer);
   flushEditor = null;
   await core.remove(path);
   activePath = null;
   reading = true;
-  moreOpen = false;
   const next = core.list()[0];
   if (next) { activePath = next.path; expandPath(dirOf(next.path)); }
   render();
@@ -1043,7 +1066,7 @@ async function attachFile(file: File): Promise<void> {
         await flushEditor();
         await settleMedia(root);
         focusBodyEnd(tail);
-        embedEl.scrollIntoView({ block: 'nearest' });
+        revealBlock(embedEl, tail);
         return;
       }
       const note = core.get(path);
@@ -1064,10 +1087,8 @@ async function attachFile(file: File): Promise<void> {
     const areas = root ? [...root.querySelectorAll<HTMLTextAreaElement>('.edit-text')] : [];
     const tail = areas[areas.length - 1];
     if (tail) focusBodyEnd(tail);
-    if (root) {
-      const embeds = [...root.querySelectorAll<HTMLElement>('.embed')];
-      embeds[embeds.length - 1]?.scrollIntoView({ block: 'nearest' });
-    }
+    const lastEmbed = root ? [...root.querySelectorAll<HTMLElement>('.embed')].pop() : null;
+    if (lastEmbed) revealBlock(lastEmbed, tail);
   } catch (error) {
     const status = app.querySelector<HTMLSpanElement>('#status');
     if (status && status.isConnected) { status.textContent = 'Не удалось добавить вложение'; status.className = 'sub err'; }
@@ -1080,9 +1101,10 @@ async function renameActiveNote(): Promise<void> {
   const path = activePath;
   if (!path || !core.get(path)) return;
   moreOpen = false;
+  renderLayers();
   const dir = dirOf(path);
   const current = stemOf(path);
-  const raw = await uiAsk('Новое имя заметки', { prompt: true, defaultValue: current });
+  const raw = await uiAsk('Новое имя заметки', { prompt: true, defaultValue: current, okText: 'Переименовать' });
   if (typeof raw !== 'string') { renderLayers(); return; }
   const name = leafName(raw, true);
   if (!name) { alert('Некорректное имя заметки'); renderLayers(); return; }
@@ -1100,17 +1122,20 @@ async function renameActiveNote(): Promise<void> {
   render();
 }
 
-/** Переместить текущую заметку: prompt — папка назначения (пусто — корень); принимаем и полный путь с именем файла. */
+/** Переместить текущую заметку: выбор папки назначения из списка (Корень + все папки). */
 async function moveActiveNote(): Promise<void> {
   const path = activePath;
   if (!path || !core.get(path)) return;
   moreOpen = false;
+  renderLayers();
   const file = baseOf(path);
-  const raw = await uiAsk('Куда переместить? (папка; пусто — корень)', { prompt: true, defaultValue: dirOf(path) });
-  if (typeof raw !== 'string') { renderLayers(); return; }
-  const dest = normalizeRel(raw);
-  if (dest === null) { alert('Некорректный путь папки'); renderLayers(); return; }
-  const next = dest && (dest === file || dest.endsWith('/' + file)) ? dest : dest ? `${dest}/${file}` : file;
+  const dest = await uiAsk('Куда переместить?', {
+    choices: [{ value: '', label: 'Корень' }, ...core.allFolders().map((folder) => ({ value: folder, label: folder }))],
+    defaultValue: dirOf(path),
+    okText: 'Переместить',
+  });
+  if (typeof dest !== 'string') { renderLayers(); return; }
+  const next = dest ? `${dest}/${file}` : file;
   if (next === path) { renderLayers(); return; }
   if (core.get(next)) { alert(`Заметка уже есть: ${next}`); renderLayers(); return; }
   try {
@@ -1130,7 +1155,8 @@ async function createFolderIn(parentFolder: string): Promise<void> {
   drawerMenuOpen = false;
   folderMenu = null;
   kindMenuOpen = false;
-  const raw = await uiAsk(parentFolder ? `Имя новой папки в «${baseOf(parentFolder)}»` : 'Имя новой папки', { prompt: true, defaultValue: 'Новая папка' });
+  renderLayers();
+  const raw = await uiAsk(parentFolder ? `Имя новой папки в «${baseOf(parentFolder)}»` : 'Имя новой папки', { prompt: true, defaultValue: 'Новая папка', okText: 'Создать папку' });
   if (typeof raw !== 'string') { renderLayers(); return; }
   const name = leafName(raw, false);
   if (!name) { alert('Некорректное имя папки'); renderLayers(); return; }
@@ -1149,9 +1175,10 @@ async function renameFolder(folder: string): Promise<void> {
   folderMenu = null;
   drawerMenuOpen = false;
   kindMenuOpen = false;
+  renderLayers();
   const parent = dirOf(folder);
   const oldName = baseOf(folder);
-  const raw = await uiAsk('Новое имя папки', { prompt: true, defaultValue: oldName });
+  const raw = await uiAsk('Новое имя папки', { prompt: true, defaultValue: oldName, okText: 'Переименовать' });
   if (typeof raw !== 'string') { renderLayers(); return; }
   const name = leafName(raw, false);
   if (!name) { alert('Некорректное имя папки'); renderLayers(); return; }
@@ -1168,19 +1195,21 @@ async function renameFolder(folder: string): Promise<void> {
   if (affected) render(); else renderLayers();
 }
 
-/** Переместить папку: prompt — папка назначения (пусто — корень) или полный путь с тем же basename. */
+/** Переместить папку: выбор папки назначения из списка (Корень + все папки, кроме себя и своих подпапок). */
 async function moveFolderAction(folder: string): Promise<void> {
   folderMenu = null;
   drawerMenuOpen = false;
   kindMenuOpen = false;
+  renderLayers();
   const name = baseOf(folder);
-  const raw = await uiAsk(`Куда переместить папку «${name}»? (папка назначения; пусто — корень)`, { prompt: true, defaultValue: dirOf(folder) });
-  if (typeof raw !== 'string') { renderLayers(); return; }
-  const dest = normalizeRel(raw);
-  if (dest === null) { alert('Некорректный путь папки'); renderLayers(); return; }
-  const next = dest && (dest === name || dest.endsWith('/' + name)) ? dest : dest ? `${dest}/${name}` : name;
+  const dest = await uiAsk(`Куда переместить папку «${name}»?`, {
+    choices: [{ value: '', label: 'Корень' }, ...core.allFolders().filter((f) => f !== folder && !f.startsWith(folder + '/')).map((f) => ({ value: f, label: f }))],
+    defaultValue: dirOf(folder),
+    okText: 'Переместить',
+  });
+  if (typeof dest !== 'string') { renderLayers(); return; }
+  const next = dest ? `${dest}/${name}` : name;
   if (next === folder) { renderLayers(); return; }
-  if (next.startsWith(folder + '/')) { alert('Нельзя переместить папку внутрь себя'); renderLayers(); return; }
   if (folderTaken(next)) { alert(`Папка уже есть: ${next}`); renderLayers(); return; }
   const affected = !!activePath && isUnder(activePath, folder);
   try {
@@ -1198,6 +1227,7 @@ async function deleteFolderAction(folder: string): Promise<void> {
   folderMenu = null;
   drawerMenuOpen = false;
   kindMenuOpen = false;
+  renderLayers();
   const inside = core.list().filter((note) => note.path.startsWith(folder + '/'));
   const subfolders = core.allFolders().filter((sub) => sub.startsWith(folder + '/'));
   const hasContent = inside.length > 0 || subfolders.length > 0;
