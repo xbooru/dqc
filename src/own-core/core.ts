@@ -1,0 +1,249 @@
+import type { CoreEvent, CoreStorage, Listener, Note, NoteInput } from './model';
+import { extractTags, extractWikilinks, inferAttachments, parseFrontmatter } from './markdown';
+import { searchNotes } from './search';
+export { inferAttachments } from './markdown';
+
+function normalizePath(path: string): string {
+  return path.replaceAll('\\', '/').replace(/^\/+|\/+$/g, '');
+}
+
+/** Регистр имён и путей не важен: сравниваем в нижнем регистре. */
+function fold(value: string): string {
+  return value.toLocaleLowerCase('ru');
+}
+
+function stripMd(path: string): string {
+  return path.replace(/\.md$/i, '');
+}
+
+/** Свежайшая заметка первая; при равном времени — путь по алфавиту. */
+function compareFresh(a: Note, b: Note): number {
+  return (
+    b.updatedAt - a.updatedAt ||
+    a.path.localeCompare(b.path, 'ru') ||
+    (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+  );
+}
+
+/** Цель ссылки без обёртки [[…]], алиаса и якоря: «Имя#раздел|алиас» → «Имя». */
+function linkName(raw: string): string {
+  let value = raw.trim();
+  if (value.startsWith('[[') && value.endsWith(']]')) value = value.slice(2, -2).trim();
+  return (value.split('|')[0] ?? '').split('#')[0]?.trim() ?? '';
+}
+
+/**
+ * Путь, по которому ищем заметку. Обычный путь считается от корня хранилища,
+ * а «./» и «../» — от папки исходной заметки (fromPath), если она известна.
+ */
+function targetPath(target: string, fromPath?: string): string | undefined {
+  if (/[\\/]$/.test(target)) return undefined;
+  const raw = normalizePath(target);
+  if (!raw) return undefined;
+  const last = raw.split('/').filter(Boolean).pop();
+  if (!last || last === '.' || last === '..') return undefined;
+  const relative = raw === '.' || raw === '..' || raw.startsWith('./') || raw.startsWith('../');
+  if (!relative) return raw;
+  if (!fromPath) return normalizePath(raw.replace(/^(\.\/)+/, '')) || undefined;
+  const segments = normalizePath(fromPath).split('/').slice(0, -1).filter(Boolean);
+  for (const part of raw.split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') segments.pop();
+    else segments.push(part);
+  }
+  return segments.join('/') || undefined;
+}
+
+export function noteTitle(path: string, rawBody: string, explicit?: string): string {
+  if (explicit?.trim()) return explicit.trim();
+  const { data, body } = parseFrontmatter(rawBody);
+  const fmTitle = typeof data.title === 'string' ? data.title.trim() : '';
+  const heading = /^#\s+(.+)$/m.exec(body)?.[1]?.trim();
+  return fmTitle || heading || normalizePath(path).split('/').pop()!.replace(/\.md$/i, '') || 'Без названия';
+}
+
+export class LavaCore {
+  private notes = new Map<string, Note>();
+  private listeners = new Set<Listener>();
+
+  constructor(private readonly storage: CoreStorage) {}
+
+  async init(): Promise<void> {
+    const saved = await this.storage.load();
+    for (const note of saved?.notes ?? []) this.notes.set(note.path, note);
+    this.emit({ type: 'ready' });
+  }
+
+  onChange(listener: Listener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  list(): Note[] {
+    return [...this.notes.values()].sort((a, b) => b.updatedAt - a.updatedAt || a.title.localeCompare(b.title, 'ru'));
+  }
+
+  /**
+   * Все папки, выведенные из путей заметок: каждый уровень вложенности,
+   * без корня и дублей, сортировка localeCompare('ru').
+   */
+  allFolders(): string[] {
+    const folders = new Set<string>();
+    for (const note of this.notes.values()) {
+      const parts = normalizePath(note.path).split('/').filter(Boolean);
+      parts.pop();
+      let current = '';
+      for (const part of parts) {
+        current = current ? `${current}/${part}` : part;
+        folders.add(current);
+      }
+    }
+    return [...folders].sort((a, b) => a.localeCompare(b, 'ru'));
+  }
+
+  /** Псевдоним allFolders (имя из SPEC.md). */
+  folders(): string[] {
+    return this.allFolders();
+  }
+
+  get(path: string): Note | undefined {
+    return this.notes.get(normalizePath(path));
+  }
+
+  search(query: string): Note[] {
+    return searchNotes(this.list(), query);
+  }
+
+  filter(kind: 'notes' | 'audio' | 'images' | 'videos'): Note[] {
+    if (kind === 'notes') return this.list();
+    const wanted = kind === 'audio' ? 'audio' : kind === 'images' ? 'image' : 'video';
+    return this.list().filter((note) => note.attachments.some((a) => a.kind === wanted));
+  }
+
+  async create(input: NoteInput): Promise<Note> {
+    const path = normalizePath(input.path);
+    if (this.notes.has(path)) throw new Error(`Заметка уже есть: ${path}`);
+    const now = Date.now();
+    const body = input.body ?? '';
+    const fm = parseFrontmatter(body);
+    const note: Note = {
+      path,
+      title: noteTitle(path, body, input.title),
+      body,
+      tags: [...(input.tags ?? extractTags(body, fm.data))],
+      attachments: input.attachments ? [...input.attachments] : inferAttachments(body),
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.notes.set(path, note);
+    await this.persist();
+    this.emit({ type: 'changed', path });
+    return note;
+  }
+
+  async update(path: string, patch: Partial<Pick<Note, 'title' | 'body' | 'tags' | 'attachments'>>): Promise<Note> {
+    const key = normalizePath(path);
+    const old = this.notes.get(key);
+    if (!old) throw new Error(`Нет заметки: ${key}`);
+    const nextBody = patch.body ?? old.body;
+    const fm = parseFrontmatter(nextBody);
+    const note: Note = {
+      ...old,
+      ...patch,
+      title: patch.title ?? noteTitle(key, nextBody),
+      tags: patch.tags ? [...patch.tags] : patch.body !== undefined ? extractTags(nextBody, fm.data) : old.tags,
+      attachments: patch.attachments ? [...patch.attachments] : patch.body !== undefined ? inferAttachments(nextBody) : old.attachments,
+      updatedAt: Date.now(),
+    };
+    this.notes.set(key, note);
+    await this.persist();
+    this.emit({ type: 'changed', path: key });
+    return note;
+  }
+
+  /**
+   * Переименование/перенос без переписывания ссылок в других заметках.
+   * Конфликт с занятым путём — ошибка; тот же путь — no-op без persist и событий.
+   * После persist: changed для нового пути, затем deleted для старого.
+   */
+  async move(path: string, newPath: string): Promise<Note> {
+    const from = normalizePath(path);
+    const to = normalizePath(newPath);
+    const old = this.notes.get(from);
+    if (!old) throw new Error(`Нет заметки: ${from}`);
+    if (to === from) return old;
+    if (!to) throw new Error('Пустой путь заметки');
+    if (this.notes.has(to)) throw new Error(`Заметка уже есть: ${to}`);
+    const note: Note = { ...old, path: to, updatedAt: Date.now() };
+    this.notes.delete(from);
+    this.notes.set(to, note);
+    await this.persist();
+    this.emit({ type: 'changed', path: to });
+    this.emit({ type: 'deleted', path: from });
+    return note;
+  }
+
+  async remove(path: string): Promise<void> {
+    const key = normalizePath(path);
+    if (!this.notes.delete(key)) return;
+    await this.persist();
+    this.emit({ type: 'deleted', path: key });
+  }
+
+  outgoingLinks(path: string): string[] {
+    return extractWikilinks(this.get(path)?.body ?? '');
+  }
+
+  /**
+   * Разрешает вики-ссылку по имени файла (без .md), пути или title, без учёта регистра.
+   * «Имя|алиас» и «Имя#раздел» поддерживаются; для «./» и «../» можно передать fromPath.
+   * Цель с «/» ищется как точный путь, без «/» — как имя файла; заголовок — запасной вариант.
+   * Среди равных кандидатов побеждает свежайшая заметка, затем путь по алфавиту.
+   */
+  resolveLink(target: string, fromPath?: string): Note | undefined {
+    const name = linkName(target);
+    if (!name) return undefined;
+    const wantedRaw = targetPath(name, fromPath);
+    if (!wantedRaw) return undefined;
+    const wantedPath = stripMd(wantedRaw);
+    if (!wantedPath) return undefined;
+    const wanted = fold(wantedPath);
+    const byFolder = wantedPath.includes('/');
+    const titleKeys = new Set([wanted, fold(name), fold(stripMd(name))]);
+    let byPathOrName: Note | undefined;
+    let byTitle: Note | undefined;
+    for (const note of this.notes.values()) {
+      const noteNoMd = stripMd(normalizePath(note.path));
+      const candidate = byFolder ? noteNoMd : noteNoMd.slice(noteNoMd.lastIndexOf('/') + 1);
+      if (fold(candidate) === wanted && (!byPathOrName || compareFresh(note, byPathOrName) < 0)) byPathOrName = note;
+      if (titleKeys.has(fold(note.title.trim())) && (!byTitle || compareFresh(note, byTitle) < 0)) byTitle = note;
+    }
+    return byPathOrName ?? byTitle;
+  }
+
+  /** Псевдоним resolveLink (имя из SPEC.md). */
+  resolveWikilink(target: string, fromPath?: string): Note | undefined {
+    return this.resolveLink(target, fromPath);
+  }
+
+  /**
+   * Заметки, чьи вики-ссылки разрешаются в указанную заметку.
+   * Неразрешённые ссылки не считаются; заметка попадает в список один раз.
+   */
+  incomingLinks(path: string): Note[] {
+    const key = normalizePath(path);
+    const target = this.notes.get(key);
+    if (!target) return [];
+    return this.list().filter((note) =>
+      extractWikilinks(note.body).some((link) => this.resolveLink(link, note.path)?.path === target.path),
+    );
+  }
+
+  private async persist(): Promise<void> {
+    await this.storage.save({ version: 1, notes: [...this.notes.values()] });
+  }
+
+  private emit(event: CoreEvent): void {
+    for (const listener of this.listeners) listener(event);
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "lava-own",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Lava Own — тонкий локальный заметочник (PWA) на своём TypeScript-ядре. Новая Lava.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "vite --config own-pwa/vite.config.ts",
+    "build": "node scripts/own-build.mjs",
+    "own:build": "node scripts/own-build.mjs",
+    "own:budget": "node scripts/own-budget.mjs",
+    "own:offline": "node scripts/own-offline-check.mjs",
+    "test": "vitest run",
+    "test:e2e": "node tests/own-pwa/smoke.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vite": "^5.4.11",
+    "vitest": "^2.1.8"
+  }
+}

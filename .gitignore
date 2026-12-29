@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Build output
+own-pwa-dist/
+own-pwa-build/
+dist/
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+
+# Test artifacts (reports, raw screenshots)
+tests/own-pwa/report.json
+tests/own-pwa/report.md
+tests/own-pwa/lead-run/
+tests/own-pwa/run*/
