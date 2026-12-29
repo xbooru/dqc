@@ -7,6 +7,12 @@ import './theme.css';
 
 type Kind = 'notes' | 'audio' | 'images' | 'videos';
 type Mode = 'read' | 'edit';
+/** Методы папок из ядра (появляются в v0.4; проверяем наличие в рантайме). */
+type FolderApi = {
+  createFolder?: (path: string) => Promise<void>;
+  moveFolder?: (from: string, to: string) => Promise<void>;
+  removeFolder?: (path: string, recursive?: boolean) => Promise<void>;
+};
 const KINDS: [Kind, string][] = [
   ['notes', 'Заметки'],
   ['audio', 'Аудио'],
@@ -24,14 +30,78 @@ let drawerOpen = false;
 let moreOpen = false;
 let searchOpen = false;
 let kindMenuOpen = false;
+let drawerMenuOpen = false;
+let folderMenu: string | null = null;
 let query = '';
 let kind: Kind = 'notes';
 let saveTimer: number | undefined;
 /** Немедленно сохранить правки открытого редактора (пока его DOM жив). */
 let flushEditor: (() => Promise<void>) | null = null;
+/** Раскрытые папки дерева (состояние в памяти). */
+const expanded = new Set<string>();
 
 const esc = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]!));
 const plain = (body: string) => body.replace(/^---[\s\S]*?---\s*/u, '').replace(/^#{1,6}\s+/gm, '').replace(/\s+/g, ' ').trim();
+
+/** "a/b/c.md" → "a/b"; "c.md" → "". */
+function dirOf(path: string): string {
+  const i = path.lastIndexOf('/');
+  return i < 0 ? '' : path.slice(0, i);
+}
+function baseOf(path: string): string {
+  const i = path.lastIndexOf('/');
+  return i < 0 ? path : path.slice(i + 1);
+}
+function stemOf(path: string): string {
+  return baseOf(path).replace(/\.md$/i, '');
+}
+function isUnder(path: string, folder: string): boolean {
+  return path === folder || path.startsWith(folder + '/');
+}
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+function expandPath(folder: string): void {
+  let current = '';
+  for (const part of folder.split('/')) {
+    if (!part) continue;
+    current = current ? `${current}/${part}` : part;
+    expanded.add(current);
+  }
+}
+function remapExpanded(from: string, to: string): void {
+  const next: string[] = [];
+  for (const folder of expanded) {
+    if (folder === from) next.push(to);
+    else if (folder.startsWith(from + '/')) next.push(to + folder.slice(from.length));
+    else next.push(folder);
+  }
+  expanded.clear();
+  for (const folder of next) expanded.add(folder);
+}
+/** "Архив/2026" → "Архив/2026"; "" → корень; null — путь с «.»/«..». */
+function normalizeRel(value: string): string | null {
+  const parts = value.trim().replace(/\\/g, '/').split('/').map((part) => part.trim()).filter((part) => part !== '');
+  if (parts.some((part) => part === '.' || part === '..')) return null;
+  return parts.join('/');
+}
+/** Имя одного сегмента пути (без слэшей); null — некорректное или пустое. */
+function leafName(value: string, stripMd: boolean): string | null {
+  let name = value.trim();
+  if (stripMd) name = name.replace(/\.md$/i, '');
+  if (!name || name === '.' || name === '..' || /[\\/]/.test(name)) return null;
+  return name;
+}
+function folderApi(): Required<FolderApi> | null {
+  const api = core as unknown as FolderApi;
+  return typeof api.createFolder === 'function' && typeof api.moveFolder === 'function' && typeof api.removeFolder === 'function'
+    ? api as Required<FolderApi>
+    : null;
+}
+function folderTaken(path: string): boolean {
+  const lower = path.toLowerCase();
+  return core.allFolders().some((folder) => folder.toLowerCase() === lower);
+}
 
 /** Нормализация ссылки: значение из ядра может быть путём, заметкой или пустым. */
 function linkPath(value: unknown): string | null {
@@ -71,10 +141,9 @@ function resolveLink(target: string, fromPath?: string): string | null {
   return local ? core.get(local)?.path ?? null : null;
 }
 
-function notesForView(): Note[] {
-  const kindFilter = (note: Note) => kind === 'notes' || note.attachments.some((a) => a.kind === (kind === 'images' ? 'image' : kind === 'videos' ? 'video' : 'audio'));
-  if (query.trim()) return core.search(query).filter(kindFilter);
-  return core.filter(kind);
+/** Заметки для дерева панели: фильтр категории (поиск живёт в отдельном оверлее). */
+function visibleNotes(): Note[] {
+  return kind === 'notes' ? core.list() : core.filter(kind);
 }
 
 /* ───────────────────────── базовая разметка ───────────────────────── */
@@ -140,6 +209,7 @@ function renderReader(note: Note): void {
     const section = button.dataset.section;
     activePath = path;
     reading = true;
+    expandPath(dirOf(path));
     render();
     if (section) {
       const wanted = section.trim().toLowerCase();
@@ -204,6 +274,8 @@ function closeLayers(): void {
   moreOpen = false;
   searchOpen = false;
   kindMenuOpen = false;
+  drawerMenuOpen = false;
+  folderMenu = null;
 }
 
 function openDrawer(): void {
@@ -211,6 +283,8 @@ function openDrawer(): void {
   moreOpen = false;
   searchOpen = false;
   kindMenuOpen = false;
+  drawerMenuOpen = false;
+  folderMenu = null;
   query = '';
   renderLayers();
 }
@@ -218,6 +292,13 @@ function openDrawer(): void {
 function closeDrawer(): void {
   drawerOpen = false;
   kindMenuOpen = false;
+  drawerMenuOpen = false;
+  folderMenu = null;
+  renderLayers();
+}
+
+function closeMore(): void {
+  moreOpen = false;
   renderLayers();
 }
 
@@ -226,11 +307,14 @@ function openMore(): void {
   drawerOpen = false;
   searchOpen = false;
   kindMenuOpen = false;
+  drawerMenuOpen = false;
+  folderMenu = null;
   renderLayers();
 }
 
-function closeMore(): void {
-  moreOpen = false;
+function closeSearch(): void {
+  searchOpen = false;
+  query = '';
   renderLayers();
 }
 
@@ -240,12 +324,8 @@ function openSearch(): void {
   drawerOpen = false;
   moreOpen = false;
   kindMenuOpen = false;
-  renderLayers();
-}
-
-function closeSearch(): void {
-  searchOpen = false;
-  query = '';
+  drawerMenuOpen = false;
+  folderMenu = null;
   renderLayers();
 }
 
@@ -281,18 +361,87 @@ function refreshSearchResults(): void {
   if (clear) clear.hidden = !query;
 }
 
+/* ───────────────────────── дерево файлов ───────────────────────── */
+
+function folderRowHtml(folder: string, depth: number): string {
+  const open = expanded.has(folder);
+  const name = baseOf(folder);
+  const actionsOpen = folderMenu === folder;
+  return `<div class="folder-row" data-folder="${esc(folder)}" style="--d:${depth}">
+      <button type="button" class="folder-main" data-folder="${esc(folder)}" aria-expanded="${open}">
+        <span class="chev${open ? ' open' : ''}">${icons.chevronRight}</span>${open ? icons.folderOpen : icons.folder}<span class="folder-name">${esc(name)}</span>
+      </button>
+      <button type="button" class="row-more${actionsOpen ? ' on' : ''}" data-folder="${esc(folder)}" aria-label="Действия с папкой ${esc(name)}" title="Действия с папкой" aria-haspopup="menu" aria-expanded="${actionsOpen}">${icons.dots}</button>
+    </div>`;
+}
+
+function drawerTreeHtml(): string {
+  const byParent = new Map<string, string[]>();
+  for (const folder of core.allFolders()) {
+    const parent = dirOf(folder);
+    const siblings = byParent.get(parent);
+    if (siblings) siblings.push(folder); else byParent.set(parent, [folder]);
+  }
+  const notesByParent = new Map<string, Note[]>();
+  for (const note of visibleNotes()) {
+    const parent = dirOf(note.path);
+    const siblings = notesByParent.get(parent);
+    if (siblings) siblings.push(note); else notesByParent.set(parent, [note]);
+  }
+  const out: string[] = [];
+  const walk = (parent: string, depth: number) => {
+    const folders = (byParent.get(parent) ?? []).slice().sort((a, b) => baseOf(a).localeCompare(baseOf(b), 'ru'));
+    for (const folder of folders) {
+      out.push(folderRowHtml(folder, depth));
+      if (expanded.has(folder)) walk(folder, depth + 1);
+    }
+    const notes = (notesByParent.get(parent) ?? []).slice().sort((a, b) => a.title.localeCompare(b.title, 'ru') || a.path.localeCompare(b.path, 'ru'));
+    for (const note of notes) {
+      out.push(`<button class="note ${note.path === activePath ? 'on' : ''}" data-path="${esc(note.path)}" style="--d:${depth}" title="${esc(note.path)}"${note.path === activePath ? ' aria-current="true"' : ''}>${esc(note.title)}</button>`);
+    }
+  };
+  walk('', 0);
+  return out.join('') || `<div class="drawer-empty">${kind === 'notes' ? 'Нет заметок' : 'Нет файлов'}</div>`;
+}
+
+function kindMenuHtml(): string {
+  return `<div class="kind-menu foot-pop" id="kind-menu" role="listbox" aria-label="Категория">${KINDS.map(([id, label]) => `<button class="kind ${kind === id ? 'on' : ''}" data-kind="${id}" role="option" aria-selected="${kind === id}">${KIND_ICON[id]}<span>${label}</span></button>`).join('')}</div>`;
+}
+
+function drawerMenuHtml(): string {
+  return `<div class="drawer-menu-card foot-pop" id="drawer-menu" role="menu" aria-label="Новое">
+      <button class="pop-item drawer-menu" id="new-root-folder" role="menuitem" data-action="new-root-folder">${icons.folderPlus}<span>Новая папка в корне</span></button>
+      <button class="pop-item drawer-menu" id="new-root-note" role="menuitem" data-action="new-root-note">${icons.notePlus}<span>Новая заметка в корне</span></button>
+    </div>`;
+}
+
+function folderMenuHtml(folder: string): string {
+  const item = (id: string, action: string, label: string, icon: string, cls = '') => `<button class="pop-item folder-action${cls}" id="${id}" role="menuitem" data-action="${action}">${icon}<span>${label}</span></button>`;
+  return `<div class="folder-menu foot-pop" id="folder-menu" role="menu" aria-label="Действия с папкой">
+      <div class="pop-caption">${esc(baseOf(folder))}</div>
+      ${item('folder-new-note', 'new-note', 'Новая заметка', icons.notePlus)}
+      ${item('folder-new-folder', 'new-folder', 'Новая папка', icons.folderPlus)}
+      ${item('folder-rename', 'rename', 'Переименовать', icons.pencil)}
+      ${item('folder-move', 'move', 'Переместить', icons.move)}
+      <div class="menu-sep" role="separator"></div>
+      ${item('folder-delete', 'delete', 'Удалить', icons.trash, ' danger')}
+    </div>`;
+}
+
 function renderLayers(): void {
   let html = '';
   if (drawerOpen) {
-    const notes = notesForView();
     const heading = KINDS.find(([id]) => id === kind)?.[1] ?? 'Заметки';
     html += `<div class="scrim" id="scrim"></div>
       <aside class="drawer on" id="drawer" aria-label="Файлы">
         <div class="drawer-head"><div class="drawer-title">Lava</div></div>
-        <div class="drawer-list list" id="drawer-list">${notes.map((note) => `<button class="note ${note.path === activePath ? 'on' : ''}" data-path="${esc(note.path)}"${note.path === activePath ? ' aria-current="true"' : ''}>${esc(note.title)}</button>`).join('') || '<div class="drawer-empty">Нет заметок</div>'}</div>
+        <div class="drawer-list list" id="drawer-list">${drawerTreeHtml()}</div>
         <div class="drawer-foot">
-          ${kindMenuOpen ? `<div class="kind-menu" role="listbox" aria-label="Категория">${KINDS.map(([id, label]) => `<button class="kind ${kind === id ? 'on' : ''}" data-kind="${id}" role="option" aria-selected="${kind === id}">${KIND_ICON[id]}<span>${label}</span></button>`).join('')}</div>` : ''}
+          ${drawerMenuOpen ? drawerMenuHtml() : ''}
+          ${folderMenu ? folderMenuHtml(folderMenu) : ''}
+          ${kindMenuOpen ? kindMenuHtml() : ''}
           <button class="pill-btn" id="kind-toggle" aria-haspopup="listbox" aria-expanded="${kindMenuOpen}">${KIND_ICON[kind]}<span>${heading}</span>${icons.chevrons}</button>
+          <button class="round-btn" id="drawer-more" aria-label="Ещё" title="Ещё" aria-haspopup="menu" aria-expanded="${drawerMenuOpen}">${icons.dots}</button>
           <button class="round-btn" id="drawer-search" aria-label="Поиск" title="Поиск">${icons.search}</button>
         </div>
       </aside>`;
@@ -302,6 +451,9 @@ function renderLayers(): void {
     html += `<div class="more-scrim" id="more-scrim"></div>
       <div class="more-menu" id="more-menu" role="menu" aria-label="Ещё">
         <button class="menu-row" id="mode" role="menuitem" data-action="${editing ? 'read' : 'edit'}" aria-label="${editing ? 'Чтение' : 'Редактировать'}">${editing ? icons.book : icons.pencil}<span>${editing ? 'Чтение' : 'Редактировать'}</span></button>
+        <div class="menu-sep" role="separator"></div>
+        <button class="menu-row" id="rename-note" role="menuitem" data-action="rename">${icons.pencil}<span>Переименовать</span></button>
+        <button class="menu-row" id="move-note" role="menuitem" data-action="move">${icons.move}<span>Переместить</span></button>
         <button class="menu-row" id="more-search" role="menuitem" data-action="search">${icons.search}<span>Найти</span></button>
         <div class="menu-sep" role="separator"></div>
         <button class="menu-row danger" id="delete" role="menuitem" data-action="delete">${icons.trash}<span>Удалить файл</span></button>
@@ -325,15 +477,69 @@ function renderLayers(): void {
 }
 
 function bindLayers(): void {
-  // Левая панель
+  // Левая панель: дерево папок и заметок
   layers.querySelector('#scrim')?.addEventListener('click', closeDrawer);
+  layers.querySelectorAll<HTMLButtonElement>('#drawer-list .folder-main').forEach((button) => button.addEventListener('click', () => {
+    const folder = button.dataset.folder!;
+    if (expanded.has(folder)) expanded.delete(folder); else expanded.add(folder);
+    drawerMenuOpen = false;
+    kindMenuOpen = false;
+    folderMenu = null;
+    renderLayers();
+  }));
+  layers.querySelectorAll<HTMLButtonElement>('#drawer-list .row-more').forEach((button) => button.addEventListener('click', () => {
+    const folder = button.dataset.folder!;
+    folderMenu = folderMenu === folder ? null : folder;
+    drawerMenuOpen = false;
+    kindMenuOpen = false;
+    renderLayers();
+  }));
   layers.querySelectorAll<HTMLButtonElement>('#drawer-list .note[data-path]').forEach((button) => button.addEventListener('click', () => { void openNote(button.dataset.path!, 'read'); }));
-  layers.querySelector('#kind-toggle')?.addEventListener('click', () => { kindMenuOpen = !kindMenuOpen; renderLayers(); });
+  layers.querySelector('#drawer-list')?.addEventListener('click', (event) => {
+    const target = event.target as Element | null;
+    if ((target && target.closest('button')) || !(drawerMenuOpen || kindMenuOpen || folderMenu)) return;
+    drawerMenuOpen = false;
+    kindMenuOpen = false;
+    folderMenu = null;
+    renderLayers();
+  });
+  // Футер панели: категории, «Ещё» (новое в корне), поиск
+  layers.querySelector('#kind-toggle')?.addEventListener('click', () => {
+    kindMenuOpen = !kindMenuOpen;
+    drawerMenuOpen = false;
+    folderMenu = null;
+    renderLayers();
+  });
   layers.querySelectorAll<HTMLButtonElement>('.kind[data-kind]').forEach((button) => button.addEventListener('click', () => { kind = button.dataset.kind as Kind; kindMenuOpen = false; renderLayers(); }));
+  layers.querySelector('#drawer-more')?.addEventListener('click', () => {
+    drawerMenuOpen = !drawerMenuOpen;
+    kindMenuOpen = false;
+    folderMenu = null;
+    renderLayers();
+  });
+  layers.querySelector('#drawer-menu')?.addEventListener('click', (event) => {
+    const button = (event.target as Element | null)?.closest<HTMLButtonElement>('.drawer-menu');
+    if (!button) return;
+    if (button.dataset.action === 'new-root-folder') void createFolderIn('');
+    else if (button.dataset.action === 'new-root-note') void createNoteIn('');
+  });
+  layers.querySelector('#folder-menu')?.addEventListener('click', (event) => {
+    const button = (event.target as Element | null)?.closest<HTMLButtonElement>('.folder-action');
+    if (!button || !folderMenu) return;
+    const folder = folderMenu;
+    const action = button.dataset.action;
+    if (action === 'new-note') void createNoteIn(folder);
+    else if (action === 'new-folder') void createFolderIn(folder);
+    else if (action === 'rename') void renameFolder(folder);
+    else if (action === 'move') void moveFolderAction(folder);
+    else if (action === 'delete') void deleteFolderAction(folder);
+  });
   layers.querySelector('#drawer-search')?.addEventListener('click', openSearch);
-  // Меню «Ещё»
+  // Меню «Ещё» текущей заметки
   layers.querySelector('#more-scrim')?.addEventListener('click', closeMore);
   layers.querySelector('#mode')?.addEventListener('click', () => { void toggleMode(); });
+  layers.querySelector('#rename-note')?.addEventListener('click', () => { void renameActiveNote(); });
+  layers.querySelector('#move-note')?.addEventListener('click', () => { void moveActiveNote(); });
   layers.querySelector('#more-search')?.addEventListener('click', openSearch);
   layers.querySelector('#delete')?.addEventListener('click', () => { void deleteActive(); });
   // Поиск
@@ -351,7 +557,7 @@ function bindLayers(): void {
   bindSearchResults();
 }
 
-/* ───────────────────────── действия ───────────────────────── */
+/* ───────────────────────── действия с заметками ───────────────────────── */
 
 /** Открыть заметку в чтении (или редакторе), сохранив правки текущего редактора. */
 async function openNote(path: string, mode: Mode): Promise<void> {
@@ -361,6 +567,7 @@ async function openNote(path: string, mode: Mode): Promise<void> {
   activePath = path;
   reading = mode === 'read';
   query = '';
+  expandPath(dirOf(path));
   closeLayers();
   render();
 }
@@ -389,10 +596,11 @@ async function deleteActive(): Promise<void> {
   reading = true;
   moreOpen = false;
   const next = core.list()[0];
-  if (next) activePath = next.path;
+  if (next) { activePath = next.path; expandPath(dirOf(next.path)); }
   render();
 }
 
+/** FAB «+»: прежнее поведение — «Заметка <дата>.md» в корне, открыть редактор. */
 async function createNote(): Promise<void> {
   if (flushEditor) await flushEditor();
   const stamp = new Date().toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -409,11 +617,193 @@ async function createNote(): Promise<void> {
   } catch { /* не удалось — остаёмся на текущем экране */ }
 }
 
+/** «Новая заметка» в папке ('' — корень): «Новая заметка.md», при коллизии номер, открыть редактор. */
+async function createNoteIn(folder: string): Promise<void> {
+  drawerMenuOpen = false;
+  folderMenu = null;
+  kindMenuOpen = false;
+  if (flushEditor) await flushEditor();
+  const prefix = folder ? `${folder}/` : '';
+  let path = `${prefix}Новая заметка.md`;
+  for (let n = 2; core.get(path); n++) path = `${prefix}Новая заметка ${n}.md`;
+  try {
+    const note = await core.create({ path, title: 'Новая заметка', body: '# Новая заметка\n\n' });
+    expandPath(folder);
+    activePath = note.path;
+    reading = false;
+    query = '';
+    closeLayers();
+    render();
+  } catch (error) { alert(errorText(error)); renderLayers(); }
+}
+
+/** Переименовать текущую заметку: новый базовый имя файла, title = новое имя; заметка остаётся открытой. */
+async function renameActiveNote(): Promise<void> {
+  const path = activePath;
+  if (!path || !core.get(path)) return;
+  moreOpen = false;
+  const dir = dirOf(path);
+  const current = stemOf(path);
+  const raw = prompt('Новое имя заметки', current);
+  if (raw === null) { renderLayers(); return; }
+  const name = leafName(raw, true);
+  if (!name) { alert('Некорректное имя заметки'); renderLayers(); return; }
+  if (name === current) { renderLayers(); return; }
+  const next = dir ? `${dir}/${name}.md` : `${name}.md`;
+  if (core.get(next)) { alert(`Заметка уже есть: ${next}`); renderLayers(); return; }
+  try {
+    if (flushEditor) await flushEditor();
+    if (!core.get(path)) { renderLayers(); return; }
+    await core.move(path, next);
+    activePath = next;
+    expandPath(dir);
+    await core.update(next, { title: name });
+  } catch (error) { alert(errorText(error)); }
+  render();
+}
+
+/** Переместить текущую заметку: prompt — папка назначения (пусто — корень); принимаем и полный путь с именем файла. */
+async function moveActiveNote(): Promise<void> {
+  const path = activePath;
+  if (!path || !core.get(path)) return;
+  moreOpen = false;
+  const file = baseOf(path);
+  const raw = prompt('Куда переместить? (папка; пусто — корень)', dirOf(path));
+  if (raw === null) { renderLayers(); return; }
+  const dest = normalizeRel(raw);
+  if (dest === null) { alert('Некорректный путь папки'); renderLayers(); return; }
+  const next = dest && (dest === file || dest.endsWith('/' + file)) ? dest : dest ? `${dest}/${file}` : file;
+  if (next === path) { renderLayers(); return; }
+  if (core.get(next)) { alert(`Заметка уже есть: ${next}`); renderLayers(); return; }
+  try {
+    if (flushEditor) await flushEditor();
+    if (!core.get(path)) { renderLayers(); return; }
+    await core.move(path, next);
+    activePath = next;
+    expandPath(dirOf(next));
+  } catch (error) { alert(errorText(error)); }
+  render();
+}
+
+/* ───────────────────────── действия с папками ───────────────────────── */
+
+/** Новая папка в parentFolder ('' — корень): prompt с именем одного сегмента. */
+async function createFolderIn(parentFolder: string): Promise<void> {
+  drawerMenuOpen = false;
+  folderMenu = null;
+  kindMenuOpen = false;
+  const api = folderApi();
+  if (!api) { alert('Ядро ещё не поддерживает папки'); renderLayers(); return; }
+  const raw = prompt(parentFolder ? `Имя новой папки в «${baseOf(parentFolder)}»` : 'Имя новой папки', 'Новая папка');
+  if (raw === null) { renderLayers(); return; }
+  const name = leafName(raw, false);
+  if (!name) { alert('Некорректное имя папки'); renderLayers(); return; }
+  const path = parentFolder ? `${parentFolder}/${name}` : name;
+  if (folderTaken(path)) { alert(`Папка уже есть: ${path}`); renderLayers(); return; }
+  try {
+    await api.createFolder(path);
+    expandPath(parentFolder);
+    expandPath(path);
+  } catch (error) { alert(errorText(error)); }
+  renderLayers();
+}
+
+/** Переименовать папку: prompt нового basename. */
+async function renameFolder(folder: string): Promise<void> {
+  folderMenu = null;
+  drawerMenuOpen = false;
+  kindMenuOpen = false;
+  const api = folderApi();
+  if (!api) { alert('Ядро ещё не поддерживает папки'); renderLayers(); return; }
+  const parent = dirOf(folder);
+  const oldName = baseOf(folder);
+  const raw = prompt('Новое имя папки', oldName);
+  if (raw === null) { renderLayers(); return; }
+  const name = leafName(raw, false);
+  if (!name) { alert('Некорректное имя папки'); renderLayers(); return; }
+  const next = parent ? `${parent}/${name}` : name;
+  if (next === folder) { renderLayers(); return; }
+  if (folderTaken(next)) { alert(`Папка уже есть: ${next}`); renderLayers(); return; }
+  const affected = !!activePath && isUnder(activePath, folder);
+  try {
+    if (affected && flushEditor) await flushEditor();
+    await api.moveFolder(folder, next);
+    remapExpanded(folder, next);
+    if (affected && activePath) activePath = next + activePath.slice(folder.length);
+  } catch (error) { alert(errorText(error)); }
+  if (affected) render(); else renderLayers();
+}
+
+/** Переместить папку: prompt — папка назначения (пусто — корень) или полный путь с тем же basename. */
+async function moveFolderAction(folder: string): Promise<void> {
+  folderMenu = null;
+  drawerMenuOpen = false;
+  kindMenuOpen = false;
+  const api = folderApi();
+  if (!api) { alert('Ядро ещё не поддерживает папки'); renderLayers(); return; }
+  const name = baseOf(folder);
+  const raw = prompt(`Куда переместить папку «${name}»? (папка назначения; пусто — корень)`, dirOf(folder));
+  if (raw === null) { renderLayers(); return; }
+  const dest = normalizeRel(raw);
+  if (dest === null) { alert('Некорректный путь папки'); renderLayers(); return; }
+  const next = dest && (dest === name || dest.endsWith('/' + name)) ? dest : dest ? `${dest}/${name}` : name;
+  if (next === folder) { renderLayers(); return; }
+  if (next.startsWith(folder + '/')) { alert('Нельзя переместить папку внутрь себя'); renderLayers(); return; }
+  if (folderTaken(next)) { alert(`Папка уже есть: ${next}`); renderLayers(); return; }
+  const affected = !!activePath && isUnder(activePath, folder);
+  try {
+    if (affected && flushEditor) await flushEditor();
+    await api.moveFolder(folder, next);
+    remapExpanded(folder, next);
+    if (affected && activePath) activePath = next + activePath.slice(folder.length);
+    expandPath(dirOf(next));
+  } catch (error) { alert(errorText(error)); }
+  if (affected) render(); else renderLayers();
+}
+
+/** Удалить папку: пустую — confirm без содержимого; непустую — предупреждение и recursive=true. */
+async function deleteFolderAction(folder: string): Promise<void> {
+  folderMenu = null;
+  drawerMenuOpen = false;
+  kindMenuOpen = false;
+  const api = folderApi();
+  if (!api) { alert('Ядро ещё не поддерживает папки'); renderLayers(); return; }
+  const inside = core.list().filter((note) => note.path.startsWith(folder + '/'));
+  const subfolders = core.allFolders().filter((sub) => sub.startsWith(folder + '/'));
+  const hasContent = inside.length > 0 || subfolders.length > 0;
+  const question = hasContent
+    ? `Удалить папку «${baseOf(folder)}» вместе со всем содержимым (заметок: ${inside.length}, подпапок: ${subfolders.length})?`
+    : `Удалить пустую папку «${baseOf(folder)}»?`;
+  if (!confirm(question)) { renderLayers(); return; }
+  const affected = !!activePath && activePath.startsWith(folder + '/');
+  if (affected) clearTimeout(saveTimer);
+  try {
+    await api.removeFolder(folder, hasContent);
+  } catch (error) { alert(errorText(error)); renderLayers(); return; }
+  for (const path of [...expanded]) if (path === folder || path.startsWith(folder + '/')) expanded.delete(path);
+  if (affected) {
+    activePath = null;
+    reading = true;
+    const next = core.list()[0];
+    if (next) { activePath = next.path; expandPath(dirOf(next.path)); }
+    render();
+    return;
+  }
+  renderLayers();
+}
+
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
   if (searchOpen) closeSearch();
   else if (moreOpen) { moreOpen = false; renderLayers(); }
-  else if (drawerOpen) { drawerOpen = false; kindMenuOpen = false; renderLayers(); }
+  else if (drawerOpen) {
+    if (drawerMenuOpen || kindMenuOpen || folderMenu) {
+      drawerMenuOpen = false;
+      kindMenuOpen = false;
+      folderMenu = null;
+      renderLayers();
+    } else closeDrawer();
+  }
 });
 
 const WELCOME = [
@@ -430,6 +820,7 @@ void (async () => {
   const first = core.list()[0];
   activePath = first?.path ?? null;
   reading = true;
+  if (activePath) expandPath(dirOf(activePath));
   render();
   if ('serviceWorker' in navigator) void navigator.serviceWorker.register('./sw.js');
 })();

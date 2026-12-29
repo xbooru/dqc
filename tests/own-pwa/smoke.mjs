@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * Lava Own v0.3 — компактный e2e smoke (playwright-core + установленный Chrome).
+ * Lava Own v0.4 — e2e smoke: чтение/редактор/поиск/SW + файловый менеджер (playwright-core + Chrome).
  *
  * Запуск из корня репозитория:
  *   node tests/own-pwa/smoke.mjs [--out <dir>]
  *
  * По умолчанию сам поднимает статический сервер для own-pwa-dist на 127.0.0.1:0
- * (случайный свободный порт), гоняет 9 изолированных сценариев (7 мобильных
+ * (случайный свободный порт), гоняет 15 изолированных сценариев (13 мобильных
  * 390×844 и 2 desktop 1440×900) и пишет report.md / report.json / screens/*.png
  * в tests/own-pwa. --out <dir> меняет каталог артефактов (внутри него — screens/).
  * Перед прогоном старые PNG в screens/ и fail-*.png очищаются; exit code 1, если
@@ -20,7 +20,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..', '..');
-const HELP = 'Lava Own v0.3 e2e smoke\n\n  node tests/own-pwa/smoke.mjs [--out <dir>]\n\n  --out <dir>  каталог отчётов и screens/ (по умолчанию tests/own-pwa)\n  -h, --help   эта справка\n\n  env: OWN_DIST, OWN_CHROME, OWN_PLAYWRIGHT (необязательно)\n';
+const HELP = 'Lava Own v0.4 e2e smoke\n\n  node tests/own-pwa/smoke.mjs [--out <dir>]\n\n  --out <dir>  каталог отчётов и screens/ (по умолчанию tests/own-pwa)\n  -h, --help   эта справка\n\n  env: OWN_DIST, OWN_CHROME, OWN_PLAYWRIGHT (необязательно)\n';
 const argv = process.argv.slice(2);
 if (argv.includes('--help') || argv.includes('-h')) { console.log(HELP); process.exit(0); }
 let outArg = null;
@@ -120,9 +120,8 @@ async function waitSaved(page) {
     return !!s && s.classList.contains('ok') && /^Сохранено/.test(s.textContent ?? '');
   }, undefined, { timeout: T.action });
 }
-async function createViaUI(page, title, body) {
-  await page.locator('#new').click();
-  // createNote() асинхронно сохраняет старый редактор и создаёт заметку:
+async function waitNewEditor(page) {
+  // #new / #new-root-note / #folder-new-note создают заметку асинхронно:
   // дожидаемся именно нового пустого редактора, а не ещё видимого старого.
   await page.waitForFunction(() => {
     const t = document.querySelector('#title');
@@ -130,28 +129,48 @@ async function createViaUI(page, title, body) {
     return !!t && t.value === 'Новая заметка' && !!s && !s.classList.contains('ok');
   }, undefined, { timeout: T.action });
   await page.locator('#title').waitFor({ state: 'visible' });
+}
+async function createViaUI(page, title, body) {
+  await page.locator('#new').click();
+  await waitNewEditor(page);
   await page.locator('#title').fill(title);
   await page.locator('#body').fill(body);
   await page.locator('#save').click();
   await waitSaved(page);
 }
-async function withConfirm(page, accept) {
+async function toReading(page) {
+  await page.locator('#more').click();
+  await page.locator('#more-menu').waitFor({ state: 'visible' });
+  await page.locator('#mode').click();
+  await page.locator('#app .reader').waitFor({ state: 'visible' });
+}
+async function openDrawer(page) {
+  await page.locator('#menu').click();
+  await page.locator('#drawer').waitFor({ state: 'visible' });
+}
+/** Один ожидаемый prompt/confirm: info = {type,message,defaultValue}; value undefined → голый accept()/dismiss(). */
+async function dialogAction(page, action, { accept = true, value } = {}) {
   let resolveInfo, rejectInfo;
   const got = new Promise((res, rej) => { resolveInfo = res; rejectInfo = rej; });
   const handler = async (dialog) => {
     try {
-      const info = { type: dialog.type(), message: dialog.message() };
-      if (accept) await dialog.accept(); else await dialog.dismiss();
+      const info = { type: dialog.type(), message: dialog.message(), defaultValue: dialog.type() === 'prompt' ? dialog.defaultValue() : '' };
+      if (!accept) await dialog.dismiss();
+      else if (value === undefined) await dialog.accept();
+      else await dialog.accept(String(value));
       resolveInfo(info);
     } catch (e) { rejectInfo(e); }
   };
   page.once('dialog', handler);
   let timer;
-  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`confirm не появился за ${T.confirm} мс`)), T.confirm); });
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`диалог не появился за ${T.confirm} мс`)), T.confirm); });
   try {
-    await page.locator('#delete').click();
+    await action();
     return await Promise.race([got, timeout]);
   } finally { clearTimeout(timer); page.off('dialog', handler); }
+}
+async function withConfirm(page, accept) {
+  return dialogAction(page, () => page.locator('#delete').click(), { accept });
 }
 
 /* ───────────────────────── сценарии ───────────────────────── */
@@ -279,15 +298,18 @@ async function moreEditDelete({ page }) {
     return `${A}, ${B}`;
   })) return;
 
-  if (!await step('#more → #more-menu: 3 .menu-row; #mode «Редактировать»; #delete.danger', async () => {
+  if (!await step('#more → #more-menu: 5 .menu-row в порядке v0.4; #mode «Редактировать»; #delete.danger', async () => {
     await page.locator('#more').click();
     await page.locator('#more-menu').waitFor({ state: 'visible' });
-    eq(await page.locator('#more-menu .menu-row').count(), 3, '.menu-row');
+    const rows = page.locator('#more-menu .menu-row');
+    eq(await rows.count(), 5, '.menu-row');
+    eq((await rows.evaluateAll((els) => els.map((e) => e.id))).join(','), 'mode,rename-note,move-note,more-search,delete', 'порядок .menu-row');
+    eq(await page.locator('#more-menu .menu-sep').count(), 2, 'разделителей .menu-sep');
     eq(await page.locator('#mode').getAttribute('aria-label'), 'Редактировать', 'aria-label #mode в чтении');
     assert(await page.locator('#more-scrim').isVisible(), '#more-scrim не виден');
     eq(await page.locator('#delete').getAttribute('role'), 'menuitem', 'role #delete');
     assert(await page.locator('#delete').evaluate((el) => el.classList.contains('danger')), '#delete без класса danger');
-    return 'Редактировать · Найти · Удалить файл (.danger)';
+    return 'Редактировать | Переименовать · Переместить · Найти | Удалить файл (.danger)';
   })) return;
 
   await step('скриншот more.png', () => shot(page, 'more'));
@@ -688,6 +710,586 @@ async function desktopFlow({ page }) {
   });
 }
 
+/* ───────────────────────── v0.4: файловый менеджер ───────────────────────── */
+
+async function treeFlow({ page }) {
+  const alpha = 'Alpha-' + RUN;
+  const beta = 'Beta-' + RUN;
+  const gamma = 'Gamma-' + RUN;
+  const pAlpha = 'Projects/Новая заметка.md';
+  const pBeta = 'Projects/Новая заметка 2.md';
+  const pGamma = 'Projects/Sub/Новая заметка.md';
+  if (!await step('подготовка: #menu → #drawer-more → #drawer-menu, два пункта .drawer-menu', async () => {
+    await go(page);
+    await openDrawer(page);
+    await page.locator('#drawer-more').click();
+    await page.locator('#drawer-menu').waitFor({ state: 'visible' });
+    const items = page.locator('#drawer-menu .drawer-menu');
+    eq(await items.count(), 2, 'пунктов .drawer-menu');
+    eq((await items.evaluateAll((els) => els.map((e) => e.id))).join(','), 'new-root-folder,new-root-note', 'порядок пунктов #drawer-menu');
+    const labels = (await items.allInnerTexts()).map((s) => s.trim());
+    assert(labels[0] === 'Новая папка в корне' && labels[1] === 'Новая заметка в корне', `подписи: ${labels.join(' | ')}`);
+    return '••• → «Новая папка в корне» / «Новая заметка в корне»';
+  })) return;
+
+  if (!await step('скриншот drawer-menu.png', async () => {
+    const file = await shot(page, 'drawer-menu');
+    return file;
+  })) return;
+
+  if (!await step('создать пустые папки Projects и Zeta через prompt (default «Новая папка»); порядок по имени', async () => {
+    let info = await dialogAction(page, () => page.locator('#new-root-folder').click(), { value: 'Projects' });
+    eq(info.type, 'prompt', 'тип диалога Projects');
+    eq(info.message, 'Имя новой папки', 'prompt Projects');
+    eq(info.defaultValue, 'Новая папка', 'defaultValue Projects');
+    await page.locator('.folder-row[data-folder="Projects"]').waitFor({ state: 'visible' });
+    await page.locator('#drawer-more').click();
+    await page.locator('#drawer-menu').waitFor({ state: 'visible' });
+    info = await dialogAction(page, () => page.locator('#new-root-folder').click(), { value: 'Zeta' });
+    eq(info.type, 'prompt', 'тип диалога Zeta');
+    await page.locator('.folder-row[data-folder="Zeta"]').waitFor({ state: 'visible' });
+    const rows = page.locator('#drawer-list .folder-row');
+    eq(await rows.count(), 2, 'папок в корне');
+    eq((await rows.evaluateAll((els) => els.map((e) => e.dataset.folder))).join(','), 'Projects,Zeta', 'порядок папок');
+    for (const folder of ['Projects', 'Zeta']) {
+      const main = page.locator(`.folder-row[data-folder="${folder}"] .folder-main`);
+      eq((await main.locator('.folder-name').innerText()).trim(), folder, `имя ${folder}`);
+      eq(await main.getAttribute('aria-expanded'), 'true', `${folder} раскрыта после создания`);
+    }
+    assert(await page.locator('.row-more[data-folder="Projects"]').isVisible(), '.row-more Projects не виден');
+    return 'Projects → Zeta; обе пустые видны и раскрыты';
+  })) return;
+
+  if (!await step('.row-more[data-folder=Projects] → #folder-menu: 5 пунктов, #folder-delete.danger; скриншот folder-menu.png', async () => {
+    await page.locator('.row-more[data-folder="Projects"]').click();
+    await page.locator('#folder-menu').waitFor({ state: 'visible' });
+    const items = page.locator('#folder-menu .folder-action');
+    eq(await items.count(), 5, 'пунктов .folder-action');
+    eq((await items.evaluateAll((els) => els.map((e) => e.id))).join(','), 'folder-new-note,folder-new-folder,folder-rename,folder-move,folder-delete', 'порядок #folder-menu');
+    assert(await page.locator('#folder-delete').evaluate((el) => el.classList.contains('danger')), '#folder-delete без danger');
+    eq(((await page.locator('#folder-menu .pop-caption').textContent()) ?? '').trim(), 'Projects', 'caption #folder-menu');
+    return await shot(page, 'folder-menu');
+  })) return;
+
+  if (!await step('#folder-new-note → редактор Projects/Новая заметка.md; сохранить Alpha → чтение, активная строка --d=1', async () => {
+    await page.locator('#folder-new-note').click();
+    await waitNewEditor(page);
+    await page.locator('#title').fill(alpha);
+    await page.locator('#body').fill(`# ${alpha}\n\nПервая заметка в Projects.`);
+    await page.locator('#save').click();
+    await waitSaved(page);
+    await toReading(page);
+    await openDrawer(page);
+    const note = page.locator(`#drawer-list .note[data-path="${pAlpha}"]`);
+    await note.waitFor({ state: 'visible' });
+    eq((await note.innerText()).trim(), alpha, 'title в дереве');
+    eq(await page.locator('#drawer-list .note.on').getAttribute('data-path'), pAlpha, 'активная заметка');
+    eq(await note.evaluate((el) => el.style.getPropertyValue('--d').trim()), '1', '--d вложенной заметки');
+    eq(await page.locator('.folder-row[data-folder="Projects"] .folder-main').getAttribute('aria-expanded'), 'true', 'Projects раскрыта');
+    return `${pAlpha} · .on · --d=1`;
+  })) return;
+
+  if (!await step('повторно #folder-new-note → Projects/Новая заметка 2.md; Alpha не перезаписана', async () => {
+    await page.locator('.row-more[data-folder="Projects"]').click();
+    await page.locator('#folder-menu').waitFor({ state: 'visible' });
+    await page.locator('#folder-new-note').click();
+    await waitNewEditor(page);
+    await page.locator('#title').fill(beta);
+    await page.locator('#body').fill(`# ${beta}\n\nВторая заметка в Projects.`);
+    await page.locator('#save').click();
+    await waitSaved(page);
+    await toReading(page);
+    await openDrawer(page);
+    const first = page.locator(`#drawer-list .note[data-path="${pAlpha}"]`);
+    const second = page.locator(`#drawer-list .note[data-path="${pBeta}"]`);
+    await second.waitFor({ state: 'visible' });
+    eq((await second.innerText()).trim(), beta, 'вторая заметка');
+    eq((await first.innerText()).trim(), alpha, 'первая заметка');
+    eq(await page.locator('#drawer-list .note.on').getAttribute('data-path'), pBeta, 'активная вторая');
+    return 'Projects/Новая заметка 2.md ← коллизия; обе сохранены';
+  })) return;
+
+  if (!await step('row-more Projects → #folder-new-folder: prompt «Имя новой папки в «Projects»» → Projects/Sub; сортировка', async () => {
+    await page.locator('.row-more[data-folder="Projects"]').click();
+    await page.locator('#folder-menu').waitFor({ state: 'visible' });
+    const info = await dialogAction(page, () => page.locator('#folder-new-folder').click(), { value: 'Sub' });
+    eq(info.type, 'prompt', 'тип диалога');
+    eq(info.message, 'Имя новой папки в «Projects»', 'prompt вложенной папки');
+    eq(info.defaultValue, 'Новая папка', 'defaultValue вложенной папки');
+    const sub = page.locator('.folder-row[data-folder="Projects/Sub"]');
+    await sub.waitFor({ state: 'visible' });
+    eq((await sub.locator('.folder-name').innerText()).trim(), 'Sub', 'имя вложенной папки');
+    eq(await sub.locator('.folder-main').getAttribute('aria-expanded'), 'true', 'Sub раскрыта');
+    eq(await sub.evaluate((el) => el.style.getPropertyValue('--d').trim()), '1', '--d вложенной папки');
+    const order = await page.evaluate(() => [...document.querySelectorAll('#drawer-list .folder-row, #drawer-list .note')]
+      .map((el) => el.classList.contains('folder-row') ? `F:${el.dataset.folder}` : `N:${el.dataset.path}`));
+    eq(order.join(' | '), [
+      'F:Projects', 'F:Projects/Sub', `N:${pAlpha}`, `N:${pBeta}`, 'F:Zeta', 'N:Добро пожаловать.md',
+    ].join(' | '), 'порядок дерева');
+    return 'Projects/Sub (--d=1) перед заметками Projects; корень: Projects → Zeta → welcome';
+  })) return;
+
+  if (!await step('row-more Projects/Sub → #folder-new-note → Gamma: активная на глубине 2; скриншот tree.png', async () => {
+    await page.locator('.row-more[data-folder="Projects/Sub"]').click();
+    await page.locator('#folder-menu').waitFor({ state: 'visible' });
+    await page.locator('#folder-new-note').click();
+    await waitNewEditor(page);
+    await page.locator('#title').fill(gamma);
+    await page.locator('#body').fill(`# ${gamma}\n\nВложенная заметка в Sub.`);
+    await page.locator('#save').click();
+    await waitSaved(page);
+    await toReading(page);
+    await openDrawer(page);
+    const note = page.locator(`#drawer-list .note[data-path="${pGamma}"]`);
+    await note.waitFor({ state: 'visible' });
+    eq((await note.innerText()).trim(), gamma, 'title Gamma');
+    eq(await page.locator('#drawer-list .note.on').getAttribute('data-path'), pGamma, 'активная Gamma');
+    eq(await note.evaluate((el) => el.style.getPropertyValue('--d').trim()), '2', '--d заметки Sub');
+    eq(await page.locator('.folder-row[data-folder="Projects"] .folder-main').getAttribute('aria-expanded'), 'true', 'Projects открыта');
+    eq(await page.locator('.folder-row[data-folder="Projects/Sub"] .folder-main').getAttribute('aria-expanded'), 'true', 'Sub открыта');
+    const file = await shot(page, 'tree');
+    return `${pGamma} · --d=2 · ${file}`;
+  })) return;
+
+  await step('свернуть/развернуть Projects; раскрытие хранится в памяти после закрытия drawer', async () => {
+    const main = page.locator('.folder-row[data-folder="Projects"] .folder-main');
+    await main.click();
+    await page.waitForFunction(() => document.querySelector('.folder-row[data-folder="Projects"] .folder-main')?.getAttribute('aria-expanded') === 'false', undefined, { timeout: T.action });
+    eq(await page.locator('.folder-row[data-folder="Projects/Sub"]').count(), 0, 'Sub осталась видна');
+    eq(await page.locator('#drawer-list .note[data-path^="Projects/"]').count(), 0, 'заметки Projects остались видны');
+    assert(await page.locator('.folder-row[data-folder="Projects"]').isVisible(), 'строка Projects пропала');
+    assert(await page.locator('.folder-row[data-folder="Zeta"]').isVisible(), 'Zeta пропала');
+    await main.click();
+    await page.locator('.folder-row[data-folder="Projects/Sub"]').waitFor({ state: 'visible' });
+    assert(await page.locator(`.note[data-path="${pGamma}"]`).isVisible(), 'вложенная заметка не вернулась');
+    await page.keyboard.press('Escape');
+    await page.locator('#drawer').waitFor({ state: 'hidden' });
+    await openDrawer(page);
+    eq(await page.locator('.folder-row[data-folder="Projects"] .folder-main').getAttribute('aria-expanded'), 'true', 'Projects после reopen');
+    assert(await page.locator(`.note[data-path="${pGamma}"]`).isVisible(), 'Gamma после reopen не видна');
+    return 'collapse → дети скрыты; expand + reopen → дерево раскрыто';
+  });
+
+  await step('категория Аудио фильтрует заметки, папки остаются; возврат Заметки → 4 заметки', async () => {
+    await page.locator('#kind-toggle').click();
+    await page.locator('#kind-menu').waitFor({ state: 'visible' });
+    await page.locator('.kind[data-kind="audio"]').click();
+    await page.waitForFunction(() => document.querySelectorAll('#drawer-list .note').length === 0, undefined, { timeout: T.action });
+    eq(await page.locator('#drawer-list .folder-row').count(), 3, 'папки при Аудио');
+    eq(await page.locator('#drawer-list .note').count(), 0, 'заметки при Аудио');
+    eq(await page.locator('#drawer-list .drawer-empty').count(), 0, '.drawer-empty при наличии папок');
+    assert((await text(page, '#kind-toggle')).includes('Аудио'), '#kind-toggle не показывает Аудио');
+    await page.locator('#kind-toggle').click();
+    await page.locator('#kind-menu').waitFor({ state: 'visible' });
+    await page.locator('.kind[data-kind="notes"]').click();
+    await page.waitForFunction(() => document.querySelectorAll('#drawer-list .note').length === 4, undefined, { timeout: T.action });
+    eq(await page.locator('#drawer-list .folder-row').count(), 3, 'папки после возврата');
+    return 'Аудио: 3 папки / 0 заметок; Заметки: 3 папки / 4 заметки';
+  });
+
+  await step('reload: Gamma читается; 3 папки/4 заметки на месте; Projects и Sub раскрыты, Zeta свёрнута', async () => {
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    eq(await text(page, '#app .reader h1'), gamma, 'активная заметка после reload');
+    assert((await text(page, '#app .reader')).includes('Вложенная заметка в Sub'), 'текст Gamma');
+    await openDrawer(page);
+    const folders = (await page.locator('#drawer-list .folder-row').evaluateAll((els) => els.map((e) => e.dataset.folder))).sort();
+    eq(folders.join(','), 'Projects,Projects/Sub,Zeta', 'папки после reload');
+    eq(await page.locator('.folder-row[data-folder="Projects"] .folder-main').getAttribute('aria-expanded'), 'true', 'Projects после reload');
+    eq(await page.locator('.folder-row[data-folder="Projects/Sub"] .folder-main').getAttribute('aria-expanded'), 'true', 'Sub после reload');
+    eq(await page.locator('.folder-row[data-folder="Zeta"] .folder-main').getAttribute('aria-expanded'), 'false', 'Zeta после reload');
+    eq(await page.locator('#drawer-list .note').count(), 4, 'заметки после reload');
+    eq((await page.locator(`#drawer-list .note[data-path="${pAlpha}"]`).innerText()).trim(), alpha, 'Alpha после reload');
+    eq((await page.locator(`#drawer-list .note[data-path="${pBeta}"]`).innerText()).trim(), beta, 'Beta после reload');
+    const active = page.locator('#drawer-list .note.on');
+    eq(await active.getAttribute('data-path'), pGamma, 'activePath после reload');
+    eq((await active.innerText()).trim(), gamma, 'активный title после reload');
+    return 'Gamma читается; Projects/Sub open, Zeta closed; заметки и папки из IndexedDB';
+  });
+}
+
+async function rootCreateFlow({ page }) {
+  const one = 'RootOne-' + RUN;
+  const two = 'RootTwo-' + RUN;
+  if (!await step('#drawer-more → #new-root-note (без prompt) → редактор; сохранить RootOne → Новая заметка.md', async () => {
+    await go(page);
+    await openDrawer(page);
+    await page.locator('#drawer-more').click();
+    await page.locator('#drawer-menu').waitFor({ state: 'visible' });
+    await page.locator('#new-root-note').click();
+    await waitNewEditor(page);
+    await page.locator('#title').fill(one);
+    await page.locator('#body').fill(`# ${one}\n\nКорневая заметка.`);
+    await page.locator('#save').click();
+    await waitSaved(page);
+    await toReading(page);
+    await openDrawer(page);
+    const first = page.locator('#drawer-list .note[data-path="Новая заметка.md"]');
+    await first.waitFor({ state: 'visible' });
+    eq((await first.innerText()).trim(), one, 'title первой корневой');
+    eq(await page.locator('#drawer-list .note.on').getAttribute('data-path'), 'Новая заметка.md', 'активная первая корневая');
+    return 'Новая заметка.md → RootOne; редактор открыт без prompt';
+  })) return;
+
+  await step('повторно #new-root-note → Новая заметка 2.md; первая цела; reload сохраняет обе', async () => {
+    await page.locator('#drawer-more').click();
+    await page.locator('#drawer-menu').waitFor({ state: 'visible' });
+    await page.locator('#new-root-note').click();
+    await waitNewEditor(page);
+    await page.locator('#title').fill(two);
+    await page.locator('#body').fill(`# ${two}\n\nВторая корневая.`);
+    await page.locator('#save').click();
+    await waitSaved(page);
+    await toReading(page);
+    await openDrawer(page);
+    const second = page.locator('#drawer-list .note[data-path="Новая заметка 2.md"]');
+    await second.waitFor({ state: 'visible' });
+    eq((await second.innerText()).trim(), two, 'title второй корневой');
+    eq(await page.locator('#drawer-list .note.on').getAttribute('data-path'), 'Новая заметка 2.md', 'активная вторая корневая');
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    await openDrawer(page);
+    eq((await page.locator('#drawer-list .note[data-path="Новая заметка.md"]').innerText()).trim(), one, 'первая после reload');
+    eq((await page.locator('#drawer-list .note[data-path="Новая заметка 2.md"]').innerText()).trim(), two, 'вторая после reload');
+    eq((await page.locator('#drawer-list .note.on').innerText()).trim(), two, 'активная после reload');
+    return 'Новая заметка 2.md → RootTwo; обе сохранены после reload';
+  });
+}
+
+async function noteOps({ page }) {
+  const oldName = 'Old-' + RUN;
+  const renamed = 'Renamed-' + RUN;
+  const body = 'Текст заметки для переименования и перемещения.';
+  if (!await step('подготовка: Work/Новая заметка.md с текстом Old; чтение, drawer', async () => {
+    await go(page);
+    await openDrawer(page);
+    await page.locator('#drawer-more').click();
+    await page.locator('#drawer-menu').waitFor({ state: 'visible' });
+    const made = await dialogAction(page, () => page.locator('#new-root-folder').click(), { value: 'Work' });
+    eq(made.type, 'prompt', 'prompt Work');
+    await page.locator('.folder-row[data-folder="Work"]').waitFor({ state: 'visible' });
+    await page.locator('.row-more[data-folder="Work"]').click();
+    await page.locator('#folder-menu').waitFor({ state: 'visible' });
+    await page.locator('#folder-new-note').click();
+    await waitNewEditor(page);
+    await page.locator('#title').fill(oldName);
+    await page.locator('#body').fill(body);
+    await page.locator('#save').click();
+    await waitSaved(page);
+    await toReading(page);
+    await openDrawer(page);
+    const note = page.locator('#drawer-list .note[data-path="Work/Новая заметка.md"]');
+    await note.waitFor({ state: 'visible' });
+    eq((await note.innerText()).trim(), oldName, 'title Old');
+    eq(await page.locator('#drawer-list .note.on').getAttribute('data-path'), 'Work/Новая заметка.md', 'активная Work-заметка');
+    return `Work/Новая заметка.md · ${oldName}`;
+  })) return;
+  await page.keyboard.press('Escape');
+  await page.locator('#drawer').waitFor({ state: 'hidden' });
+
+  if (!await step('#more → #rename-note: prompt «Новое имя заметки», default «Новая заметка»; путь и title обновлены, чтение остаётся', async () => {
+    await page.locator('#more').click();
+    await page.locator('#more-menu').waitFor({ state: 'visible' });
+    const info = await dialogAction(page, () => page.locator('#rename-note').click(), { value: renamed });
+    eq(info.type, 'prompt', 'тип диалога');
+    eq(info.message, 'Новое имя заметки', 'prompt переименования');
+    eq(info.defaultValue, 'Новая заметка', 'defaultValue имени файла');
+    await page.waitForFunction((t) => document.querySelector('#app .reader h1')?.textContent?.trim() === t, renamed, { timeout: T.action });
+    eq(await page.locator('#body').count(), 0, '#body после rename');
+    assert((await text(page, '#app .reader')).includes(body), 'текст заметки пропал после rename');
+    await openDrawer(page);
+    const nextPath = `Work/${renamed}.md`;
+    const note = page.locator(`#drawer-list .note[data-path="${nextPath}"]`);
+    await note.waitFor({ state: 'visible' });
+    eq(await page.locator(`#drawer-list .note[data-path="Work/Новая заметка.md"]`).count(), 0, 'старый путь остался');
+    eq((await note.innerText()).trim(), renamed, 'title в дереве');
+    eq(await page.locator('#drawer-list .note.on').getAttribute('data-path'), nextPath, 'activePath переименованной');
+    return `default=«Новая заметка» → ${nextPath}; .reader h1=«${renamed}»`;
+  })) return;
+  await page.keyboard.press('Escape');
+  await page.locator('#drawer').waitFor({ state: 'hidden' });
+
+  if (!await step('#more → #move-note: prompt/default «Work»; переместить в несуществующую Archive/Deep, active читается', async () => {
+    await page.locator('#more').click();
+    await page.locator('#more-menu').waitFor({ state: 'visible' });
+    const info = await dialogAction(page, () => page.locator('#move-note').click(), { value: 'Archive/Deep' });
+    eq(info.type, 'prompt', 'тип диалога');
+    eq(info.message, 'Куда переместить? (папка; пусто — корень)', 'prompt перемещения');
+    eq(info.defaultValue, 'Work', 'defaultValue папки');
+    await page.waitForFunction((t) => document.querySelector('#app .reader h1')?.textContent?.trim() === t, renamed, { timeout: T.action });
+    eq(await page.locator('#body').count(), 0, '#body после move');
+    assert((await text(page, '#app .reader')).includes(body), 'текст заметки пропал после move');
+    await openDrawer(page);
+    const nextPath = `Archive/Deep/${renamed}.md`;
+    const note = page.locator(`#drawer-list .note[data-path="${nextPath}"]`);
+    await note.waitFor({ state: 'visible' });
+    eq((await note.innerText()).trim(), renamed, 'title после move');
+    eq(await page.locator('#drawer-list .note.on').getAttribute('data-path'), nextPath, 'activePath после move');
+    eq(await page.locator('.folder-row[data-folder="Archive"] .folder-main').getAttribute('aria-expanded'), 'true', 'Archive раскрыта');
+    eq(await page.locator('.folder-row[data-folder="Archive/Deep"] .folder-main').getAttribute('aria-expanded'), 'true', 'Deep раскрыта');
+    assert(await page.locator(`#drawer-list .note[data-path="Work/${renamed}.md"]`).count() === 0, 'старый Work-путь остался');
+    assert(await page.locator('.folder-row[data-folder="Work"]').isVisible(), 'пустая Work должна остаться видимой');
+    return `${nextPath} · Archive/Deep созданы неявно; пустая Work видна`;
+  })) return;
+
+  await step('reload после move: Renamed читается из Archive/Deep; Archive и Deep раскрыты, Work свёрнута', async () => {
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    eq(await text(page, '#app .reader h1'), renamed, 'h1 после reload');
+    assert((await text(page, '#app .reader')).includes(body), 'текст после reload');
+    await openDrawer(page);
+    const nextPath = `Archive/Deep/${renamed}.md`;
+    eq(await page.locator('#drawer-list .note.on').getAttribute('data-path'), nextPath, 'activePath после reload');
+    eq((await page.locator('#drawer-list .note.on').innerText()).trim(), renamed, 'title после reload');
+    eq(await page.locator('.folder-row[data-folder="Archive"] .folder-main').getAttribute('aria-expanded'), 'true', 'Archive после reload');
+    eq(await page.locator('.folder-row[data-folder="Archive/Deep"] .folder-main').getAttribute('aria-expanded'), 'true', 'Deep после reload');
+    eq(await page.locator('.folder-row[data-folder="Work"] .folder-main').getAttribute('aria-expanded'), 'false', 'Work после reload');
+    return 'Archive/Deep open, Work closed; Renamed активна и читается';
+  });
+}
+
+async function folderOps({ page }) {
+  const title = 'FolderNote-' + RUN;
+  const body = 'Текст заметки, которая едет вместе с папками.';
+  if (!await step('подготовка: Work/Sub/Новая заметка.md с активной FolderNote (чтение, drawer)', async () => {
+    await go(page);
+    await openDrawer(page);
+    await page.locator('#drawer-more').click();
+    await page.locator('#drawer-menu').waitFor({ state: 'visible' });
+    let info = await dialogAction(page, () => page.locator('#new-root-folder').click(), { value: 'Work' });
+    eq(info.type, 'prompt', 'prompt Work');
+    await page.locator('.folder-row[data-folder="Work"]').waitFor({ state: 'visible' });
+    await page.locator('.row-more[data-folder="Work"]').click();
+    await page.locator('#folder-menu').waitFor({ state: 'visible' });
+    info = await dialogAction(page, () => page.locator('#folder-new-folder').click(), { value: 'Sub' });
+    eq(info.message, 'Имя новой папки в «Work»', 'prompt Sub');
+    await page.locator('.folder-row[data-folder="Work/Sub"]').waitFor({ state: 'visible' });
+    await page.locator('.row-more[data-folder="Work/Sub"]').click();
+    await page.locator('#folder-menu').waitFor({ state: 'visible' });
+    await page.locator('#folder-new-note').click();
+    await waitNewEditor(page);
+    await page.locator('#title').fill(title);
+    await page.locator('#body').fill(body);
+    await page.locator('#save').click();
+    await waitSaved(page);
+    await toReading(page);
+    await openDrawer(page);
+    const note = page.locator('#drawer-list .note[data-path="Work/Sub/Новая заметка.md"]');
+    await note.waitFor({ state: 'visible' });
+    eq((await note.innerText()).trim(), title, 'title FolderNote');
+    eq(await page.locator('#drawer-list .note.on').getAttribute('data-path'), 'Work/Sub/Новая заметка.md', 'активная FolderNote');
+    return 'Work/Sub/Новая заметка.md · FolderNote';
+  })) return;
+
+  if (!await step('#folder-rename Work → «Studio»: prompt/default «Work»; activePath и expanded обновлены, чтение остаётся', async () => {
+    await page.locator('.row-more[data-folder="Work"]').click();
+    await page.locator('#folder-menu').waitFor({ state: 'visible' });
+    const info = await dialogAction(page, () => page.locator('#folder-rename').click(), { value: 'Studio' });
+    eq(info.type, 'prompt', 'тип диалога');
+    eq(info.message, 'Новое имя папки', 'prompt переименования папки');
+    eq(info.defaultValue, 'Work', 'defaultValue имени папки');
+    await page.locator('.folder-row[data-folder="Studio/Sub"]').waitFor({ state: 'visible' });
+    eq(await page.locator('.folder-row[data-folder="Work"]').count(), 0, 'старая Work осталась');
+    const nextPath = 'Studio/Sub/Новая заметка.md';
+    eq(await page.locator('#drawer-list .note.on').getAttribute('data-path'), nextPath, 'activePath после rename folder');
+    eq((await page.locator('#drawer-list .note.on').innerText()).trim(), title, 'title в дереве');
+    eq(await page.locator('.folder-row[data-folder="Studio"] .folder-main').getAttribute('aria-expanded'), 'true', 'Studio раскрыта');
+    eq(await page.locator('.folder-row[data-folder="Studio/Sub"] .folder-main').getAttribute('aria-expanded'), 'true', 'Studio/Sub раскрыта');
+    await page.keyboard.press('Escape');
+    await page.locator('#drawer').waitFor({ state: 'hidden' });
+    eq(await text(page, '#app .reader h1'), title, 'h1 после rename folder');
+    eq(await page.locator('#body').count(), 0, '#body после rename folder');
+    assert((await text(page, '#app .reader')).includes(body), 'текст после rename folder');
+    await openDrawer(page);
+    return `${nextPath} · Work→Studio; activePath и expanded обновлены; чтение на месте`;
+  })) return;
+
+  if (!await step('#folder-move Studio → «Archive»: prompt/default «», путь Archive/Studio/Sub/…; activePath и expanded переехали', async () => {
+    await page.locator('.row-more[data-folder="Studio"]').click();
+    await page.locator('#folder-menu').waitFor({ state: 'visible' });
+    const info = await dialogAction(page, () => page.locator('#folder-move').click(), { value: 'Archive' });
+    eq(info.type, 'prompt', 'тип диалога');
+    eq(info.message, 'Куда переместить папку «Studio»? (папка назначения; пусто — корень)', 'prompt перемещения папки');
+    eq(info.defaultValue, '', 'defaultValue текущего родителя');
+    await page.locator('.folder-row[data-folder="Archive/Studio/Sub"]').waitFor({ state: 'visible' });
+    const nextPath = 'Archive/Studio/Sub/Новая заметка.md';
+    await page.locator(`#drawer-list .note[data-path="${nextPath}"]`).waitFor({ state: 'visible' });
+    eq(await page.locator('#drawer-list .note.on').getAttribute('data-path'), nextPath, 'activePath после move folder');
+    eq((await page.locator('#drawer-list .note.on').innerText()).trim(), title, 'title после move folder');
+    eq(await page.locator('.folder-row[data-folder="Archive"] .folder-main').getAttribute('aria-expanded'), 'true', 'Archive раскрыта');
+    eq(await page.locator('.folder-row[data-folder="Archive/Studio"] .folder-main').getAttribute('aria-expanded'), 'true', 'Archive/Studio раскрыта');
+    eq(await page.locator('.folder-row[data-folder="Archive/Studio/Sub"] .folder-main').getAttribute('aria-expanded'), 'true', 'Archive/Studio/Sub раскрыта');
+    eq(await page.locator('.folder-row[data-folder="Studio"]').count(), 0, 'старая Studio осталась');
+    await page.keyboard.press('Escape');
+    await page.locator('#drawer').waitFor({ state: 'hidden' });
+    eq(await text(page, '#app .reader h1'), title, 'h1 после move folder');
+    assert((await text(page, '#app .reader')).includes(body), 'текст после move folder');
+    return `${nextPath} · Archive/Studio/Sub раскрыты; чтение на месте`;
+  })) return;
+
+  await step('reload: папки и заметка читаются из Archive/Studio/Sub; все предки раскрыты', async () => {
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    eq(await text(page, '#app .reader h1'), title, 'h1 после reload');
+    assert((await text(page, '#app .reader')).includes(body), 'текст после reload');
+    await openDrawer(page);
+    const nextPath = 'Archive/Studio/Sub/Новая заметка.md';
+    eq(await page.locator('#drawer-list .note.on').getAttribute('data-path'), nextPath, 'activePath после reload');
+    eq((await page.locator('#drawer-list .note.on').innerText()).trim(), title, 'title после reload');
+    for (const folder of ['Archive', 'Archive/Studio', 'Archive/Studio/Sub']) {
+      eq(await page.locator(`.folder-row[data-folder="${folder}"] .folder-main`).getAttribute('aria-expanded'), 'true', `${folder} после reload`);
+    }
+    return 'reload: FolderNote активна; Archive/Studio/Sub раскрыты';
+  });
+}
+
+async function deleteFolders({ page }) {
+  const keep = 'Keep-' + RUN;
+  const boxNote = 'BoxNote-' + RUN;
+  if (!await step('удалить пустую папку: prompt Empty; confirm «Удалить пустую папку «Empty»?» → строка исчезла', async () => {
+    await go(page);
+    await openDrawer(page);
+    await page.locator('#drawer-more').click();
+    await page.locator('#drawer-menu').waitFor({ state: 'visible' });
+    const made = await dialogAction(page, () => page.locator('#new-root-folder').click(), { value: 'Empty' });
+    eq(made.type, 'prompt', 'prompt Empty');
+    await page.locator('.folder-row[data-folder="Empty"]').waitFor({ state: 'visible' });
+    await page.locator('.row-more[data-folder="Empty"]').click();
+    await page.locator('#folder-menu').waitFor({ state: 'visible' });
+    const info = await dialogAction(page, () => page.locator('#folder-delete').click(), { accept: true });
+    eq(info.type, 'confirm', 'тип подтверждения');
+    eq(info.message, 'Удалить пустую папку «Empty»?', 'текст confirm пустой папки');
+    await page.locator('.folder-row[data-folder="Empty"]').waitFor({ state: 'detached' });
+    eq(await page.locator('#drawer-list .folder-row').count(), 0, 'папки после удаления Empty');
+    return 'Empty удалена; confirm без «вместе со всем содержимым»';
+  })) return;
+
+  if (!await step('подготовка: корневая Keep + активная Box/Inner/Новая заметка.md (BoxNote)', async () => {
+    await page.keyboard.press('Escape');
+    await page.locator('#drawer').waitFor({ state: 'hidden' });
+    await createViaUI(page, keep, 'Корневая заметка остаётся после удаления папки.');
+    await toReading(page);
+    await openDrawer(page);
+    await page.locator('#drawer-more').click();
+    await page.locator('#drawer-menu').waitFor({ state: 'visible' });
+    let info = await dialogAction(page, () => page.locator('#new-root-folder').click(), { value: 'Box' });
+    eq(info.type, 'prompt', 'prompt Box');
+    await page.locator('.folder-row[data-folder="Box"]').waitFor({ state: 'visible' });
+    await page.locator('.row-more[data-folder="Box"]').click();
+    await page.locator('#folder-menu').waitFor({ state: 'visible' });
+    info = await dialogAction(page, () => page.locator('#folder-new-folder').click(), { value: 'Inner' });
+    eq(info.message, 'Имя новой папки в «Box»', 'prompt Inner');
+    await page.locator('.folder-row[data-folder="Box/Inner"]').waitFor({ state: 'visible' });
+    await page.locator('.row-more[data-folder="Box/Inner"]').click();
+    await page.locator('#folder-menu').waitFor({ state: 'visible' });
+    await page.locator('#folder-new-note').click();
+    await waitNewEditor(page);
+    await page.locator('#title').fill(boxNote);
+    await page.locator('#body').fill('Текст удаляемой заметки.');
+    await page.locator('#save').click();
+    await waitSaved(page);
+    await toReading(page);
+    await openDrawer(page);
+    const note = page.locator('#drawer-list .note[data-path="Box/Inner/Новая заметка.md"]');
+    await note.waitFor({ state: 'visible' });
+    eq(await page.locator('#drawer-list .note.on').getAttribute('data-path'), 'Box/Inner/Новая заметка.md', 'активная BoxNote');
+    return `Keep (корень) + Box/Inner/Новая заметка.md · ${boxNote}`;
+  })) return;
+
+  if (!await step('#folder-delete Box: confirm с counts (заметок: 1, подпапок: 1) → Box исчезла, открыта свежайшая Keep', async () => {
+    await page.locator('.row-more[data-folder="Box"]').click();
+    await page.locator('#folder-menu').waitFor({ state: 'visible' });
+    const info = await dialogAction(page, () => page.locator('#folder-delete').click(), { accept: true });
+    eq(info.type, 'confirm', 'тип подтверждения');
+    eq(info.message, 'Удалить папку «Box» вместе со всем содержимым (заметок: 1, подпапок: 1)?', 'текст confirm непустой папки');
+    await page.waitForFunction((t) => document.querySelector('#app .reader h1')?.textContent?.trim() === t, keep, { timeout: T.action });
+    eq(await page.locator('.folder-row[data-folder="Box"]').count(), 0, 'Box осталась в дереве');
+    eq(await page.locator('.folder-row[data-folder="Box/Inner"]').count(), 0, 'Box/Inner осталась в дереве');
+    eq((await page.locator('#drawer-list .note.on').innerText()).trim(), keep, 'активная оставшаяся заметка');
+    eq(await page.locator('#drawer-list .note').count(), 2, 'осталось заметок (Keep + welcome)');
+    await page.keyboard.press('Escape');
+    await page.locator('#drawer').waitFor({ state: 'hidden' });
+    eq(await text(page, '#app .reader h1'), keep, 'h1 открытой Keep');
+    assert((await text(page, '#app .reader')).includes('Корневая заметка остаётся'), 'текст Keep не виден');
+    return 'Box + Inner + BoxNote удалены; вместо них открыта свежайшая Keep';
+  })) return;
+
+  await step('reload после удаления папки: Box/BoxNote не вернулись, Keep читается, осталось 2 заметки', async () => {
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    eq(await text(page, '#app .reader h1'), keep, 'h1 после reload');
+    await openDrawer(page);
+    eq(await page.locator('.folder-row[data-folder="Box"]').count(), 0, 'Box после reload');
+    eq(await page.locator('.folder-row[data-folder="Box/Inner"]').count(), 0, 'Box/Inner после reload');
+    eq(await page.locator('#drawer-list .note').count(), 2, 'заметок после reload');
+    eq((await page.locator('#drawer-list .note.on').innerText()).trim(), keep, 'активная Keep после reload');
+    return 'reload: Box и BoxNote не вернулись; Keep активна, 2 заметки';
+  });
+}
+
+async function deleteFolderToEmpty({ page }) {
+  const title = 'LastNote-' + RUN;
+  if (!await step('подготовка: папка Last с активной заметкой LastNote', async () => {
+    await go(page);
+    await openDrawer(page);
+    await page.locator('#drawer-more').click();
+    await page.locator('#drawer-menu').waitFor({ state: 'visible' });
+    const made = await dialogAction(page, () => page.locator('#new-root-folder').click(), { value: 'Last' });
+    eq(made.type, 'prompt', 'prompt Last');
+    await page.locator('.folder-row[data-folder="Last"]').waitFor({ state: 'visible' });
+    await page.locator('.row-more[data-folder="Last"]').click();
+    await page.locator('#folder-menu').waitFor({ state: 'visible' });
+    await page.locator('#folder-new-note').click();
+    await waitNewEditor(page);
+    await page.locator('#title').fill(title);
+    await page.locator('#body').fill('Последняя заметка в единственной папке.');
+    await page.locator('#save').click();
+    await waitSaved(page);
+    await toReading(page);
+    await openDrawer(page);
+    await page.locator('#drawer-list .note[data-path="Last/Новая заметка.md"]').waitFor({ state: 'visible' });
+    eq(await page.locator('#drawer-list .note.on').getAttribute('data-path'), 'Last/Новая заметка.md', 'активная LastNote');
+    return 'Last/Новая заметка.md · LastNote';
+  })) return;
+
+  if (!await step('удалить welcome-заметку → активной остаётся свежайшая LastNote', async () => {
+    await page.locator('#drawer-list .note', { hasText: 'Добро пожаловать' }).click();
+    await page.locator('#drawer').waitFor({ state: 'hidden' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    eq(await text(page, '#app .reader h1'), 'Добро пожаловать', 'открыта welcome');
+    await page.locator('#more').click();
+    await page.locator('#more-menu').waitFor({ state: 'visible' });
+    await withConfirm(page, true);
+    await page.waitForFunction((t) => document.querySelector('#app .reader h1')?.textContent?.trim() === t, title, { timeout: T.action });
+    eq(await page.locator('#body').count(), 0, '#body после удаления welcome');
+    return `welcome удалена; открыта ${title}`;
+  })) return;
+
+  if (!await step('#folder-delete Last: confirm (заметок: 1, подпапок: 0) → active удалена → .empty-vault с #new', async () => {
+    await openDrawer(page);
+    await page.locator('.row-more[data-folder="Last"]').click();
+    await page.locator('#folder-menu').waitFor({ state: 'visible' });
+    const info = await dialogAction(page, () => page.locator('#folder-delete').click(), { accept: true });
+    eq(info.type, 'confirm', 'тип подтверждения');
+    eq(info.message, 'Удалить папку «Last» вместе со всем содержимым (заметок: 1, подпапок: 0)?', 'confirm последней папки');
+    await page.locator('.empty-vault').waitFor({ state: 'visible' });
+    eq(await page.locator('.reader').count(), 0, '.reader после удаления последней папки');
+    await page.keyboard.press('Escape');
+    await page.locator('#drawer').waitFor({ state: 'hidden' });
+    eq(await text(page, '.empty-vault h1'), 'Здесь пока пусто', 'заголовок .empty-vault');
+    assert(await page.locator('#new').isVisible(), '#new не виден в пустом хранилище');
+    eq(await text(page, '.dock .tab-count'), '0', 'счётчик вкладок');
+    return 'Last + LastNote удалены → .empty-vault + #new; 0 вкладок';
+  })) return;
+
+  await step('reload из пустого хранилища снова создаёт welcome и открывает чтение', async () => {
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    eq(await text(page, '#app .reader h1'), 'Добро пожаловать', 'welcome после reload');
+    return 'после reload пустого vault создан welcome';
+  });
+}
+
 const SCENARIOS = [
   { id: '01', title: 'Первая загрузка', viewport: MOBILE, fn: firstLoad },
   { id: '02', title: 'Создание, автосохранение, reload', viewport: MOBILE, fn: createReload },
@@ -698,6 +1300,12 @@ const SCENARIOS = [
   { id: '07', title: 'Service worker и офлайн', viewport: MOBILE, fn: offlineFlow },
   { id: '08', title: 'Desktop: чтение', viewport: DESKTOP, fn: desktopRead },
   { id: '09', title: 'Desktop: создание, «Ещё», поиск', viewport: DESKTOP, fn: desktopFlow },
+  { id: '10', title: 'Дерево: папки, вложенность, создание, reload', viewport: MOBILE, fn: treeFlow },
+  { id: '11', title: 'Корень: меню drawer, новые заметки и коллизии', viewport: MOBILE, fn: rootCreateFlow },
+  { id: '12', title: 'Заметка: переименовать и переместить', viewport: MOBILE, fn: noteOps },
+  { id: '13', title: 'Папка: переименовать и переместить', viewport: MOBILE, fn: folderOps },
+  { id: '14', title: 'Удаление папок: пустая и непустая', viewport: MOBILE, fn: deleteFolders },
+  { id: '15', title: 'Удаление папки с последней заметкой → пусто', viewport: MOBILE, fn: deleteFolderToEmpty },
 ];
 
 async function runScenario(s) {
@@ -773,7 +1381,7 @@ async function runAll() {
 
 function renderMarkdown(r) {
   const lines = [
-    '# Lava Own v0.3 — e2e smoke', '',
+    '# Lava Own v0.4 — e2e smoke', '',
     `- Запуск: ${r.startedAt}`, `- Длительность: ${(r.durationMs / 1000).toFixed(2)} с`,
     `- Сборка: ${r.dist}`, `- Итог: PASS ${r.counts.passed} / FAIL ${r.counts.failed}; сценариев PASS ${r.counts.scenariosPassed}/${r.counts.scenarios}`,
     `- Скриншоты: ${r.screenshots.join(', ') || '—'}`, '',
@@ -808,7 +1416,7 @@ finally {
     const passed = checks.filter((c) => c.ok).length;
     const failed = checks.length - passed;
     const report = {
-      suite: 'Lava Own v0.3 e2e smoke', startedAt, durationMs, dist: DIST, base, browser: CHROME,
+      suite: 'Lava Own v0.4 e2e smoke', startedAt, durationMs, dist: DIST, base, browser: CHROME,
       counts: { scenarios: scenarioRuns.length, scenariosPassed: scenarioRuns.filter((s) => s.ok).length, checks: checks.length, passed, failed },
       screenshots: shots.map(rel), scenarios: scenarioRuns, checks,
     };

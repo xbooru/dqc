@@ -54,6 +54,26 @@ function targetPath(target: string, fromPath?: string): string | undefined {
   return segments.join('/') || undefined;
 }
 
+/** Путь папки: слеши как у заметок, сегменты без крайних пробелов, пустые отброшены. */
+function normalizeFolderPath(path: string): string {
+  return normalizePath(path)
+    .split('/')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join('/');
+}
+
+/** Путь папки и все её родители: «A/B/C» → [«A», «A/B», «A/B/C»]. */
+function folderLineage(path: string): string[] {
+  const out: string[] = [];
+  let current = '';
+  for (const part of path.split('/').filter(Boolean)) {
+    current = current ? `${current}/${part}` : part;
+    out.push(current);
+  }
+  return out;
+}
+
 export function noteTitle(path: string, rawBody: string, explicit?: string): string {
   if (explicit?.trim()) return explicit.trim();
   const { data, body } = parseFrontmatter(rawBody);
@@ -64,6 +84,7 @@ export function noteTitle(path: string, rawBody: string, explicit?: string): str
 
 export class LavaCore {
   private notes = new Map<string, Note>();
+  private explicitFolders = new Set<string>();
   private listeners = new Set<Listener>();
 
   constructor(private readonly storage: CoreStorage) {}
@@ -71,6 +92,7 @@ export class LavaCore {
   async init(): Promise<void> {
     const saved = await this.storage.load();
     for (const note of saved?.notes ?? []) this.notes.set(note.path, note);
+    for (const folder of saved?.folders ?? []) this.rememberFolders(folder);
     this.emit({ type: 'ready' });
   }
 
@@ -84,19 +106,18 @@ export class LavaCore {
   }
 
   /**
-   * Все папки, выведенные из путей заметок: каждый уровень вложенности,
-   * без корня и дублей, сортировка localeCompare('ru').
+   * Все папки хранилища: явные (с родителями) плюс неявные — родители путей заметок.
+   * Каждый уровень вложенности, без корня и дублей, сортировка localeCompare('ru').
    */
   allFolders(): string[] {
     const folders = new Set<string>();
+    for (const folder of this.explicitFolders) {
+      for (const path of folderLineage(folder)) folders.add(path);
+    }
     for (const note of this.notes.values()) {
       const parts = normalizePath(note.path).split('/').filter(Boolean);
       parts.pop();
-      let current = '';
-      for (const part of parts) {
-        current = current ? `${current}/${part}` : part;
-        folders.add(current);
-      }
+      for (const path of folderLineage(parts.join('/'))) folders.add(path);
     }
     return [...folders].sort((a, b) => a.localeCompare(b, 'ru'));
   }
@@ -190,6 +211,98 @@ export class LavaCore {
     this.emit({ type: 'deleted', path: key });
   }
 
+  /**
+   * Создаёт явную папку и всех её родителей.
+   * Пустой путь → Error; папка уже есть в allFolders() (явная или из заметок) → Error.
+   */
+  async createFolder(path: string): Promise<void> {
+    const key = normalizeFolderPath(path);
+    if (!key) throw new Error('Пустой путь папки');
+    if (this.allFolders().includes(key)) throw new Error(`Папка уже есть: ${key}`);
+    this.rememberFolders(key);
+    await this.persist();
+    this.emit({ type: 'folders' });
+  }
+
+  /**
+   * Переименование/перенос папки. Все заметки под «from/» переезжают под «to/»
+   * с сохранением вложенности; явные папки (включая вложенные) обновляются.
+   * Ошибки: нет from; пустой путь; to внутри from; to уже существует.
+   * persist один раз; события: для каждой заметки changed(new) + deleted(old),
+   * затем одно folders. Ссылки в заметках не переписываются.
+   */
+  async moveFolder(from: string, to: string): Promise<void> {
+    const source = normalizeFolderPath(from);
+    const target = normalizeFolderPath(to);
+    if (!source || !target) throw new Error('Пустой путь папки');
+    const folders = this.allFolders();
+    if (!folders.includes(source)) throw new Error(`Нет папки: ${source}`);
+    if (target === source || target.startsWith(`${source}/`)) {
+      throw new Error(`Нельзя переместить папку внутрь себя: ${source} → ${target}`);
+    }
+    if (folders.includes(target)) throw new Error(`Папка уже есть: ${target}`);
+
+    const prefix = `${source}/`;
+    const now = Date.now();
+    const moved: { oldPath: string; note: Note }[] = [];
+    for (const note of [...this.notes.values()]) {
+      if (!note.path.startsWith(prefix)) continue;
+      moved.push({
+        oldPath: note.path,
+        note: { ...note, path: target + note.path.slice(source.length), updatedAt: now },
+      });
+    }
+    moved.sort((a, b) => a.oldPath.localeCompare(b.oldPath, 'ru'));
+    for (const item of moved) {
+      this.notes.delete(item.oldPath);
+      this.notes.set(item.note.path, item.note);
+    }
+
+    const nextExplicit = new Set<string>();
+    for (const folder of this.explicitFolders) {
+      if (folder === source) nextExplicit.add(target);
+      else if (folder.startsWith(prefix)) nextExplicit.add(target + folder.slice(source.length));
+      else nextExplicit.add(folder);
+    }
+    this.explicitFolders = nextExplicit;
+    this.rememberFolders(target);
+
+    await this.persist();
+    for (const item of moved) {
+      this.emit({ type: 'changed', path: item.note.path });
+      this.emit({ type: 'deleted', path: item.oldPath });
+    }
+    this.emit({ type: 'folders' });
+  }
+
+  /**
+   * Удаляет папку. Без recursive — ошибка, если внутри есть заметки или подпапки.
+   * С recursive=true — удаляются все заметки под «path/» и все папки под ней (и сама папка).
+   * Нет папки в allFolders() → Error «Нет папки: …». persist один раз; события deleted + folders.
+   */
+  async removeFolder(path: string, recursive = false): Promise<void> {
+    const key = normalizeFolderPath(path);
+    if (!key) throw new Error('Пустой путь папки');
+    const folders = this.allFolders();
+    if (!folders.includes(key)) throw new Error(`Нет папки: ${key}`);
+    const prefix = `${key}/`;
+    const insideNotes = [...this.notes.values()]
+      .filter((note) => note.path.startsWith(prefix))
+      .map((note) => note.path)
+      .sort((a, b) => a.localeCompare(b, 'ru'));
+    const hasSubfolders = folders.some((folder) => folder.startsWith(prefix));
+    if (!recursive && (insideNotes.length > 0 || hasSubfolders)) throw new Error(`Папка не пуста: ${key}`);
+
+    for (const notePath of insideNotes) this.notes.delete(notePath);
+    for (const folder of [...this.explicitFolders]) {
+      if (folder === key || folder.startsWith(prefix)) this.explicitFolders.delete(folder);
+    }
+
+    await this.persist();
+    for (const notePath of insideNotes) this.emit({ type: 'deleted', path: notePath });
+    this.emit({ type: 'folders' });
+  }
+
   outgoingLinks(path: string): string[] {
     return extractWikilinks(this.get(path)?.body ?? '');
   }
@@ -239,8 +352,17 @@ export class LavaCore {
     );
   }
 
+  /** Добавляет папку и всех её родителей в явные. */
+  private rememberFolders(path: string): void {
+    for (const folder of folderLineage(normalizeFolderPath(path))) this.explicitFolders.add(folder);
+  }
+
   private async persist(): Promise<void> {
-    await this.storage.save({ version: 1, notes: [...this.notes.values()] });
+    await this.storage.save({
+      version: 1,
+      notes: [...this.notes.values()],
+      folders: [...this.explicitFolders].sort((a, b) => a.localeCompare(b, 'ru')),
+    });
   }
 
   private emit(event: CoreEvent): void {

@@ -1,6 +1,6 @@
 {
   "name": "lava-own",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Lava Own — тонкий локальный заметочник (PWA) на своём TypeScript-ядре. Новая Lava.",
   "license": "MIT",

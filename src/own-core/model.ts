@@ -29,12 +29,15 @@ export interface NoteInput {
 export interface VaultSnapshot {
   version: 1;
   notes: readonly Note[];
+  /** Явные папки (нормализованные пути). В старых снапшотах поля нет. */
+  folders?: readonly string[];
 }
 
 export type CoreEvent =
   | { type: 'changed'; path: string }
   | { type: 'deleted'; path: string }
-  | { type: 'ready' };
+  | { type: 'ready' }
+  | { type: 'folders' };
 
 export interface CoreStorage {
   load(): Promise<VaultSnapshot | undefined>;
