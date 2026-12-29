@@ -61,7 +61,9 @@ dev-заглушку вместо боевого service worker.
 
 ### e2e
 
-`tests/own-pwa/smoke.mjs` и `scripts/own-offline-check.mjs` используют внешний
+`tests/own-pwa/smoke.mjs` (v0.3, ~9 с, 9 сценариев / 55 проверок на 390×844 и 1440×900;
+актуальный отчёт — [docs/own-pwa/QA-REPORT-v0.3.md](docs/own-pwa/QA-REPORT-v0.3.md),
+скриншоты — `tests/own-pwa/screens/`) и `scripts/own-offline-check.mjs` используют внешний
 `playwright-core` и установленный Chrome. По умолчанию взят путь с машины, где
 делалась Lava; переопределяется переменными `OWN_PLAYWRIGHT` / `OWN_CHROME`
 (в `own-offline-check.mjs` — `PLAYWRIGHT_CORE` / `CHROME_PATH`).

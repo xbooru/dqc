@@ -1,1954 +1,829 @@
 #!/usr/bin/env node
 /**
- * Lava Own PWA — e2e smoke на playwright-core + установленном Chrome.
+ * Lava Own v0.3 — компактный e2e smoke (playwright-core + установленный Chrome).
  *
- * Запуск (из корня репозитория lava-own):
- *   node tests/own-pwa/smoke.mjs
+ * Запуск из корня репозитория:
+ *   node tests/own-pwa/smoke.mjs [--out <dir>]
  *
- * Опции:
- *   --dist <dir>     папка сборки (по умолчанию <repo>/own-pwa-dist)
- *   --out <dir>      куда писать report.md / report.json / screens/ (по умолчанию tests/own-pwa)
- *   --no-desktop     не гонять desktop-сценарий 1440x900
- *   --no-edges       не гонять edge-проверки (холодный офлайн, две заметки в минуту, удаление последней)
- *   --keep-screens   не чистить старые скриншоты в screens/
- *   --headed         Chrome с окном (для отладки)
- *
- * Скрипт сам поднимает статический сервер на свободном порту 127.0.0.1 и отдаёт --dist.
- * Никаких npm-зависимостей не ставится: playwright-core берётся по абсолютному пути.
- *
- * ---------------------------------------------------------------- АДАПТАЦИЯ ПОД UI
- * UI-агент меняет поведение: существующая заметка открывается в режиме чтения (.reader),
- * появляется кнопка/переключатель режима. Тесты к этому готовы:
- *  - «открыть заметку» = клик по .note, ждём #back и ЛИБО #body (редактор), ЛИБО .reader;
- *  - проверка текста: в редакторе — значение #body, в чтении — innerText .reader;
- *  - если для удаления/правки нужен редактор, ensureEditor() ищет кнопку среди
- *    ADAPT.editToggleSelectors (или process.env.OWN_EDIT_SELECTOR — CSS-селектор,
- *    можно список через запятую);
- *  - новые id/классы, если появятся, добавляй в ADAPT ниже, не трогая сценарии.
- * ------------------------------------------------------------------------------------
+ * По умолчанию сам поднимает статический сервер для own-pwa-dist на 127.0.0.1:0
+ * (случайный свободный порт), гоняет 9 изолированных сценариев (7 мобильных
+ * 390×844 и 2 desktop 1440×900) и пишет report.md / report.json / screens/*.png
+ * в tests/own-pwa. --out <dir> меняет каталог артефактов (внутри него — screens/).
+ * Перед прогоном старые PNG в screens/ и fail-*.png очищаются; exit code 1, если
+ * упал хотя бы один шаг. Сначала пересоберите: npm run own:build.
  */
-import http from 'node:http';
-import fs from 'node:fs';
-import fsp from 'node:fs/promises';
-import path from 'node:path';
-import zlib from 'node:zlib';
-import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { dirname, extname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, '..', '..');
-
-const DEFAULTS = {
-  dist: path.join(REPO_ROOT, 'own-pwa-dist'),
-  outDir: __dirname,
-  chrome: process.env.OWN_CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  playwright:
-    process.env.OWN_PLAYWRIGHT ||
-    'file:///C:/Users/Chuwi/Documents/Hibi/obsidian-pwa/test-tools/node_modules/playwright-core/index.mjs',
-};
-
-/** Селекторы и тексты, которые может поменять UI-агент. */
-const ADAPT = {
-  // Статус сохранения в #status (сейчас «Сохранено локально»).
-  savedStatusRe: /сохранен|saved/i,
-  // Кандидаты кнопки/переключателя перехода в редактирование из режима чтения.
-  editToggleSelectors: [
-    '#mode', // кнопка режима в собранном UI v0.2: в чтении aria-label="Редактировать", в редакторе — "Чтение"
-    '#edit',
-    '#edit-btn',
-    '#edit-toggle',
-    '#mode-toggle',
-    '#toggle-mode',
-    '#mode-btn',
-    '#reader-edit',
-    '[data-action="edit"]',
-    '[data-mode="edit"]',
-    'button[aria-label*="едакт" i]',
-    'button[aria-label*="Edit" i]',
-    'button[title*="едакт" i]',
-    'button[title*="Edit" i]',
-    'button:has-text("Редактировать")',
-    'button:has-text("Изменить")',
-    'button:has-text("Правка")',
-  ],
-  readerSelectors: ['.reader', '#reader'],
-};
-
-const VIEWPORTS = {
-  mobile: { width: 390, height: 844, isMobile: true },
-  desktop: { width: 1440, height: 900, isMobile: false },
-};
-
-const MOBILE_SHOTS = {
-  load: '01-load-mobile.png',
-  editor: '02-editor-mobile.png',
-  drawer: '03-drawer-mobile.png',
-  search: '04-search-mobile.png',
-};
-const DESKTOP_SHOTS = {
-  load: '06-load-desktop.png',
-  editor: '07-editor-desktop.png',
-  drawer: '08-drawer-desktop.png',
-  search: '09-search-desktop.png',
-};
-
-const DB_NAME = 'lava-own-core';
-const RUN_TAG = (process.env.OWN_RUN_TAG || Date.now().toString(36).slice(-5)).toLowerCase().replace(/[^a-z0-9]/g, '');
-
-const screenshotsTaken = [];
-
-// ----------------------------------------------------------------------------- утилиты
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-function assert(cond, msg) {
-  if (!cond) throw new Error(msg || 'assertion failed');
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(HERE, '..', '..');
+const HELP = 'Lava Own v0.3 e2e smoke\n\n  node tests/own-pwa/smoke.mjs [--out <dir>]\n\n  --out <dir>  каталог отчётов и screens/ (по умолчанию tests/own-pwa)\n  -h, --help   эта справка\n\n  env: OWN_DIST, OWN_CHROME, OWN_PLAYWRIGHT (необязательно)\n';
+const argv = process.argv.slice(2);
+if (argv.includes('--help') || argv.includes('-h')) { console.log(HELP); process.exit(0); }
+let outArg = null;
+for (let i = 0; i < argv.length; i++) {
+  if (argv[i] === '--out') {
+    outArg = argv[++i];
+    if (!outArg) { console.error('FAIL: --out требует каталог'); process.exit(2); }
+  } else { console.error(`FAIL: неизвестный аргумент ${argv[i]}\n\n${HELP}`); process.exit(2); }
 }
 
-function errorText(e) {
-  const raw = e && e.message ? String(e.message) : String(e);
-  return raw.replace(/\s+/g, ' ').trim().slice(0, 600);
-}
-
-function shortUrl(u) {
-  try {
-    const x = new URL(u);
-    return x.pathname + x.search;
-  } catch {
-    return String(u).slice(0, 120);
-  }
-}
-
-function slug(s) {
-  return String(s).replace(/[^a-zA-Z0-9а-яА-Я]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'suite';
-}
-
-function fmtMs(v) {
-  if (v === null || v === undefined || Number.isNaN(v)) return '—';
-  return String(Math.round(v * 10) / 10);
-}
-
-function fmtKb(bytes) {
-  return (bytes / 1024).toFixed(1) + ' КБ';
-}
-
-function sha256(buf) {
-  return crypto.createHash('sha256').update(buf).digest('hex');
-}
-
-/** Полинг условия в Node (не зависит от внутренностей приложения). */
-async function waitFor(fn, { timeout = 6000, interval = 80, label = 'условие' } = {}) {
-  const start = Date.now();
-  let lastErr = null;
-  let lastVal;
-  while (Date.now() - start < timeout) {
-    try {
-      lastVal = await fn();
-      if (lastVal) return lastVal;
-    } catch (e) {
-      lastErr = e;
-    }
-    await sleep(interval);
-  }
-  let what = 'нет значения';
-  if (lastVal !== undefined) what = JSON.stringify(lastVal).slice(0, 200);
-  else if (lastErr) what = errorText(lastErr);
-  throw new Error('не дождались: ' + label + ' (' + timeout + ' мс); последнее: ' + what);
-}
-
-// ----------------------------------------------------------------------------- аргументы
-function printHelp() {
-  console.log(
-    [
-      'Lava Own PWA e2e smoke',
-      '',
-      '  node tests/own-pwa/smoke.mjs [--dist <dir>] [--out <dir>] [--no-desktop] [--no-edges] [--keep-screens] [--headed]',
-      '',
-      '  --dist <dir>     папка сборки (по умолчанию own-pwa-dist в корне репозитория)',
-      '  --out <dir>      куда положить report.md, report.json, screens/ (по умолчанию tests/own-pwa)',
-      '  --no-desktop     пропустить сценарий 1440x900',
-      '  --no-edges       пропустить edge-проверки (холодный офлайн, две заметки в минуту, удаление последней)',
-      '  --keep-screens   не удалять старые png из screens/',
-      '  --headed         показать окно Chrome',
-      '',
-      '  env: OWN_CHROME, OWN_PLAYWRIGHT, OWN_EDIT_SELECTOR, OWN_RUN_TAG',
-    ].join('\n'),
-  );
-}
-
-function parseArgs(argv) {
-  const o = { dist: DEFAULTS.dist, outDir: DEFAULTS.outDir, headed: false, noDesktop: false, noEdges: false, keepScreens: false };
-  const take = (i, name) => {
-    const v = argv[i];
-    if (!v || v.startsWith('--')) {
-      console.error('Нет значения для ' + name);
-      process.exit(2);
-    }
-    return v;
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === '--help' || a === '-h') {
-      printHelp();
-      process.exit(0);
-    } else if (a === '--headed') o.headed = true;
-    else if (a === '--no-desktop') o.noDesktop = true;
-    else if (a === '--no-edges') o.noEdges = true;
-    else if (a === '--keep-screens') o.keepScreens = true;
-    else if (a === '--dist') o.dist = path.resolve(take(++i, '--dist'));
-    else if (a.startsWith('--dist=')) o.dist = path.resolve(a.slice('--dist='.length));
-    else if (a === '--out') o.outDir = path.resolve(take(++i, '--out'));
-    else if (a.startsWith('--out=')) o.outDir = path.resolve(a.slice('--out='.length));
-    else {
-      console.error('Неизвестный аргумент: ' + a + ' (см. --help)');
-      process.exit(2);
-    }
-  }
-  return o;
-}
-
-// ----------------------------------------------------------------------------- статический сервер
+const DIST = resolve(process.env.OWN_DIST || join(ROOT, 'own-pwa-dist'));
+const OUT = outArg ? resolve(process.cwd(), outArg) : HERE;
+const SCREENS = join(OUT, 'screens');
+const CHROME = process.env.OWN_CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const PW_SPEC = process.env.OWN_PLAYWRIGHT || 'C:/Users/Chuwi/Documents/Hibi/obsidian-pwa/test-tools/node_modules/playwright-core/index.mjs';
+const PW_URL = /^(file|node):/i.test(PW_SPEC) ? PW_SPEC : pathToFileURL(resolve(PW_SPEC)).href;
+const T = { action: 4000, nav: 5000, confirm: 3000, budget: 170000 };
+const MOBILE = { width: 390, height: 844 };
+const DESKTOP = { width: 1440, height: 900 };
 const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.webmanifest': 'application/manifest+json; charset=utf-8',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-  '.woff2': 'font/woff2',
-  '.txt': 'text/plain; charset=utf-8',
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8',
 };
 
-function createStaticServer(rootDir) {
-  const root = path.resolve(rootDir);
-  const state = { phase: 'boot', log: [] };
-  const server = http.createServer(async (req, res) => {
-    const phaseAtRequest = state.phase;
-    let pathname = '/';
-    try {
-      pathname = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
-    } catch {
-      /* leave '/' */
-    }
-    const finish = (status, headers, body) => {
+const RUN = Date.now().toString(36).slice(-6);
+const startedAt = new Date().toISOString();
+const t0 = performance.now();
+const deadline = Date.now() + T.budget;
+let server = null;
+let browser = null;
+let base = '';
+let current = { id: '00', title: 'harness' };
+const checks = [];
+const shots = [];
+const scenarioRuns = [];
+const requests = [];
+
+const fmtErr = (e) => String(e && e.message ? e.message : e).replace(/\s+/g, ' ').trim().slice(0, 700);
+const rel = (file) => relative(OUT, file).split(sep).join('/');
+const assert = (cond, msg) => { if (!cond) throw new Error(msg || 'условие не выполнено'); };
+function eq(actual, expected, label = 'значение') {
+  if (actual !== expected) throw new Error(`${label}: ждали ${JSON.stringify(expected)}, получили ${JSON.stringify(actual)}`);
+}
+function push(pass, name, text = '') {
+  const entry = { scenario: `${current.id} ${current.title}`, step: name, ok: pass };
+  if (pass) entry.detail = text.replace(/\s+/g, ' ').trim(); else entry.error = text.replace(/\s+/g, ' ').trim();
+  checks.push(entry);
+  console.log(`  ${pass ? 'PASS' : 'FAIL'} ${name}${text ? ` — ${entry.detail ?? entry.error}` : ''}`);
+  return pass;
+}
+async function step(name, fn) {
+  try {
+    const detail = await fn();
+    return push(true, name, typeof detail === 'string' ? detail : '');
+  } catch (e) { return push(false, name, fmtErr(e)); }
+}
+
+function startServer() {
+  const root = resolve(DIST);
+  return new Promise((resolveListen, rejectListen) => {
+    const s = createServer(async (req, res) => {
       try {
-        res.writeHead(status, headers);
-        if (req.method === 'HEAD') res.end();
-        else res.end(body);
-      } catch {
-        /* client went away */
-      }
-      state.log.push({ phase: phaseAtRequest, method: req.method, url: req.url, status, bytes: body ? body.length : 0 });
-    };
-    try {
-      if (req.method !== 'GET' && req.method !== 'HEAD') {
-        finish(405, { 'Content-Type': 'text/plain; charset=utf-8' }, Buffer.from('Method Not Allowed'));
-        return;
-      }
-      if (pathname === '/__health') {
-        finish(200, { 'Content-Type': 'text/plain; charset=utf-8' }, Buffer.from('ok'));
-        return;
-      }
-      const rel = pathname.replace(/^\/+/, '');
-      let target = path.resolve(root, rel);
-      if (target !== root && !target.startsWith(root + path.sep)) {
-        finish(403, { 'Content-Type': 'text/plain; charset=utf-8' }, Buffer.from('Forbidden'));
-        return;
-      }
-      let st = await fsp.stat(target).catch(() => null);
-      if (st && st.isDirectory()) {
-        target = path.join(target, 'index.html');
-        st = await fsp.stat(target).catch(() => null);
-      }
-      if (!st || !st.isFile()) {
-        // SPA-фолбэк: навигация (Accept: text/html) получает index.html.
-        const accept = String(req.headers.accept || '');
-        if (accept.includes('text/html')) {
-          target = path.join(root, 'index.html');
-          st = await fsp.stat(target).catch(() => null);
-        }
-        if (!st || !st.isFile()) {
-          finish(404, { 'Content-Type': 'text/plain; charset=utf-8' }, Buffer.from('Not Found'));
-          return;
-        }
-      }
-      const body = await fsp.readFile(target);
-      const ext = path.extname(target).toLowerCase();
-      finish(
-        200,
-        {
-          'Content-Type': MIME[ext] || 'application/octet-stream',
-          'Content-Length': String(body.length),
-          'Cache-Control': 'no-store',
-          'X-Content-Type-Options': 'nosniff',
-        },
-        body,
-      );
-    } catch (e) {
-      finish(500, { 'Content-Type': 'text/plain; charset=utf-8' }, Buffer.from('Server error: ' + errorText(e)));
-    }
+        if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return; }
+        const url = new URL(req.url, 'http://127.0.0.1');
+        let pathname = decodeURIComponent(url.pathname);
+        if (pathname.endsWith('/')) pathname += 'index.html';
+        const file = resolve(root, '.' + pathname);
+        if (file !== root && !file.startsWith(root + sep)) { res.writeHead(403).end(); return; }
+        let body;
+        try { body = await readFile(file); }
+        catch { res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('not found'); return; }
+        requests.push({ method: req.method, path: pathname, status: 200 });
+        res.writeHead(200, { 'content-type': MIME[extname(file).toLowerCase()] || 'application/octet-stream', 'cache-control': 'no-cache' });
+        res.end(req.method === 'HEAD' ? undefined : body);
+      } catch (e) { res.writeHead(500).end(String(e)); }
+    });
+    s.once('error', rejectListen);
+    s.listen(0, '127.0.0.1', () => resolveListen(s));
   });
-  return new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const port = server.address().port;
-      resolve({
-        server,
-        state,
-        root,
-        url: 'http://127.0.0.1:' + port + '/',
-        setPhase(p) {
-          state.phase = p;
-        },
-        log: state.log,
-        close: () =>
-          new Promise((r) => {
-            try {
-              server.closeAllConnections?.();
-            } catch {
-              /* ignore */
-            }
-            server.close(() => r());
-          }),
+}
+
+async function shot(page, name) {
+  const file = join(SCREENS, name + '.png');
+  await page.screenshot({ path: file, animations: 'disabled', timeout: T.nav });
+  shots.push(file);
+  return rel(file);
+}
+async function go(page) {
+  await page.goto(base, { waitUntil: 'load' });
+  await page.locator('#app .reader').waitFor({ state: 'visible' });
+}
+const text = async (page, selector) => (await page.locator(selector).first().innerText()).trim();
+async function waitSaved(page) {
+  await page.waitForFunction(() => {
+    const s = document.querySelector('#status');
+    return !!s && s.classList.contains('ok') && /^Сохранено/.test(s.textContent ?? '');
+  }, undefined, { timeout: T.action });
+}
+async function createViaUI(page, title, body) {
+  await page.locator('#new').click();
+  // createNote() асинхронно сохраняет старый редактор и создаёт заметку:
+  // дожидаемся именно нового пустого редактора, а не ещё видимого старого.
+  await page.waitForFunction(() => {
+    const t = document.querySelector('#title');
+    const s = document.querySelector('#status');
+    return !!t && t.value === 'Новая заметка' && !!s && !s.classList.contains('ok');
+  }, undefined, { timeout: T.action });
+  await page.locator('#title').waitFor({ state: 'visible' });
+  await page.locator('#title').fill(title);
+  await page.locator('#body').fill(body);
+  await page.locator('#save').click();
+  await waitSaved(page);
+}
+async function withConfirm(page, accept) {
+  let resolveInfo, rejectInfo;
+  const got = new Promise((res, rej) => { resolveInfo = res; rejectInfo = rej; });
+  const handler = async (dialog) => {
+    try {
+      const info = { type: dialog.type(), message: dialog.message() };
+      if (accept) await dialog.accept(); else await dialog.dismiss();
+      resolveInfo(info);
+    } catch (e) { rejectInfo(e); }
+  };
+  page.once('dialog', handler);
+  let timer;
+  const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`confirm не появился за ${T.confirm} мс`)), T.confirm); });
+  try {
+    await page.locator('#delete').click();
+    return await Promise.race([got, timeout]);
+  } finally { clearTimeout(timer); page.off('dialog', handler); }
+}
+
+/* ───────────────────────── сценарии ───────────────────────── */
+
+async function firstLoad({ page }) {
+  const from = requests.length;
+  if (!await step('старт сразу в чтении: #app .reader, без #body, заголовок и текст welcome', async () => {
+    await go(page);
+    eq(await page.locator('#body').count(), 0, '#body в режиме чтения');
+    const h1 = await text(page, '#app .reader h1');
+    eq(h1, 'Добро пожаловать', 'заголовок чтения');
+    assert((await text(page, '#app .reader')).includes('Это ваше хранилище Lava'), 'текст welcome не найден');
+    return `h1="${h1}"`;
+  })) return;
+
+  await step('компоновка v0.3: сверху #menu/#more, снизу .dock, счётчик «1» не кнопка, фиолетовый #new', async () => {
+    const v = await page.evaluate(() => {
+      const q = (s) => document.querySelector(s);
+      const count = q('.dock .tab-count');
+      const newBtn = q('#new');
+      return {
+        top: [...document.querySelectorAll('#app > .note-top > button')].map((b) => b.id),
+        tabTag: count?.tagName, tabInButton: !!count?.closest('button'), tabText: count?.textContent?.trim(),
+        dockSearch: q('.dock #search-open')?.tagName, newBg: getComputedStyle(newBtn).backgroundColor,
+        menuTop: q('#menu').getBoundingClientRect().top, dockTop: q('.dock').getBoundingClientRect().top,
+        newTop: newBtn.getBoundingClientRect().top, height: innerHeight, save: !!q('#save'),
+      };
+    });
+    eq(v.top.join(','), 'menu,more', 'кнопки шапки в чтении');
+    assert(!v.save, '#save не должно быть в чтении');
+    eq(v.tabTag, 'SPAN', 'тег счётчика'); assert(!v.tabInButton, 'счётчик является кнопкой'); eq(v.tabText, '1', 'счётчик вкладок');
+    eq(v.dockSearch, 'BUTTON', '#search-open в .dock');
+    eq(v.newBg, 'rgb(152, 115, 247)', 'фон #new');
+    assert(v.menuTop < 100, `#menu не сверху (top=${v.menuTop})`);
+    assert(v.dockTop > v.height - 160 && v.newTop > v.height - 160, 'dock/FAB не снизу');
+    return 'menu,more / dock + SPAN 1 / #new rgb(152,115,247)';
+  });
+
+  await step('светлая тема: фон body rgb(255, 255, 255)', async () => {
+    const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    eq(bg, 'rgb(255, 255, 255)', 'body background');
+    return bg;
+  });
+
+  await step('SVG-иконки .ic на месте и видимы', async () => {
+    const v = await page.evaluate(() => {
+      const sels = ['#menu .ic', '#more .ic', '#search-open .ic', '#new .ic'];
+      const counts = Object.fromEntries(sels.map((s) => [s, document.querySelectorAll(s).length]));
+      const svgs = [...document.querySelectorAll('svg.ic')];
+      return { counts, total: svgs.length, visible: svgs.every((s) => { const r = s.getBoundingClientRect(); return r.width > 0 && r.height > 0; }) };
+    });
+    for (const [sel, n] of Object.entries(v.counts)) eq(n, 1, `svg.ic ${sel}`);
+    assert(v.total >= 4 && v.visible, `всего .ic=${v.total}, visible=${v.visible}`);
+    return `4 кнопки с .ic, всего svg.ic=${v.total}`;
+  });
+
+  await step('390px: нет горизонтального скролла', async () => {
+    const m = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, bsw: document.body.scrollWidth, iw: innerWidth }));
+    assert(m.sw <= m.iw && m.bsw <= m.iw, `scrollWidth=${m.sw}, body=${m.bsw}, viewport=${m.iw}`);
+    return `scrollWidth=${m.sw} ≤ ${m.iw}`;
+  });
+
+  await step('manifest.webmanifest → HTTP 200', async () => {
+    const hit = requests.slice(from).find((r) => r.path === '/manifest.webmanifest');
+    assert(hit, 'сервер не получал GET /manifest.webmanifest');
+    eq(hit.status, 200, 'HTTP-статус manifest');
+    return '200 · GET /manifest.webmanifest';
+  });
+
+  await step('скриншот read.png', () => shot(page, 'read'));
+}
+
+async function createReload({ page }) {
+  const word = 'zephyr' + RUN;
+  const body = `# ${word}\n\nТело заметки ${word}: автосохранение и reload.`;
+  if (!await step('#new → редактор: #title, #body, #status, #save; в шапке #menu/#save/#more', async () => {
+    await go(page);
+    await page.locator('#new').click();
+    await page.locator('#title').waitFor({ state: 'visible' });
+    for (const sel of ['#title', '#body', '#status', '#save', '#menu', '#more']) assert(await page.locator(sel).isVisible(), `${sel} не виден`);
+    const top = await page.evaluate(() => [...document.querySelectorAll('#app > .note-top > button')].map((b) => b.id));
+    eq(top.join(','), 'menu,save,more', 'кнопки шапки редактора');
+    eq(await page.locator('.reader').count(), 0, '.reader в редакторе');
+    return 'title/body/status/save, шапка menu,save,more';
+  })) return;
+
+  if (!await step(`ввод уникальных title/body (${word}) → статус «Сохранено» (IndexedDB)`, async () => {
+    await page.locator('#title').fill(word);
+    await page.locator('#body').fill(body);
+    await waitSaved(page);
+    const status = await text(page, '#status');
+    eq(await page.locator('#title').inputValue(), word, 'значение #title');
+    eq(await page.locator('#body').inputValue(), body, 'значение #body');
+    return `«${status}» · ${word}`;
+  })) return;
+
+  await step('скриншот editor.png', () => shot(page, 'editor'));
+
+  await step('online reload → снова чтение; заголовок и текст из IndexedDB на месте', async () => {
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    eq(await page.locator('#body').count(), 0, '#body после reload');
+    eq(await text(page, '#app .reader h1'), word, 'H1 после reload');
+    assert((await text(page, '#app .reader')).includes('автосохранение и reload'), 'текст тела не найден в .reader');
+    return 'reload → .reader: H1 и текст совпали';
+  });
+}
+
+async function moreEditDelete({ page }) {
+  const A = 'alf-' + RUN;
+  const B = 'bet-' + RUN;
+  const bodyA = `# ${A}\n\nПервая заметка.`;
+  const bodyB = `# ${B}\n\nИсходный текст B ${RUN}.`;
+  const bodyB2 = `# ${B}\n\nОбновлённый через «Ещё» текст ${RUN}.`;
+  if (!await step('подготовка: welcome + две новые заметки через UI; перейти в чтение B', async () => {
+    await go(page);
+    await createViaUI(page, A, bodyA);
+    await createViaUI(page, B, bodyB);
+    await page.locator('#more').click();
+    await page.locator('#more-menu').waitFor({ state: 'visible' });
+    eq(await page.locator('#mode').getAttribute('aria-label'), 'Чтение', '#mode в редакторе B');
+    await page.locator('#mode').click();
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    eq(await text(page, '#app .reader h1'), B, 'активная заметка B в чтении');
+    return `${A}, ${B}`;
+  })) return;
+
+  if (!await step('#more → #more-menu: 3 .menu-row; #mode «Редактировать»; #delete.danger', async () => {
+    await page.locator('#more').click();
+    await page.locator('#more-menu').waitFor({ state: 'visible' });
+    eq(await page.locator('#more-menu .menu-row').count(), 3, '.menu-row');
+    eq(await page.locator('#mode').getAttribute('aria-label'), 'Редактировать', 'aria-label #mode в чтении');
+    assert(await page.locator('#more-scrim').isVisible(), '#more-scrim не виден');
+    eq(await page.locator('#delete').getAttribute('role'), 'menuitem', 'role #delete');
+    assert(await page.locator('#delete').evaluate((el) => el.classList.contains('danger')), '#delete без класса danger');
+    return 'Редактировать · Найти · Удалить файл (.danger)';
+  })) return;
+
+  await step('скриншот more.png', () => shot(page, 'more'));
+
+  if (!await step('#more → #mode открывает редактор; там #mode = «Чтение»; Escape закрывает меню', async () => {
+    await page.locator('#mode').click();
+    await page.locator('#title').waitFor({ state: 'visible' });
+    eq(await page.locator('#more-menu').count(), 0, '#more-menu после #mode');
+    eq(await page.locator('#body').inputValue(), bodyB, 'body B в редакторе');
+    await page.locator('#more').click();
+    await page.locator('#mode').waitFor({ state: 'visible' });
+    eq(await page.locator('#mode').getAttribute('aria-label'), 'Чтение', 'aria-label #mode в редакторе');
+    await page.keyboard.press('Escape');
+    await page.locator('#more-menu').waitFor({ state: 'hidden' });
+    return 'редактор B открыт; label «Чтение»; Escape закрывает «Ещё»';
+  })) return;
+
+  if (!await step('правка текста → #more → #mode (сохраняет) → чтение с обновлённым текстом', async () => {
+    await page.locator('#body').fill(bodyB2);
+    const pending = await text(page, '#status');
+    await page.locator('#more').click();
+    await page.locator('#mode').waitFor({ state: 'visible' });
+    eq(await page.locator('#mode').getAttribute('aria-label'), 'Чтение', 'label перед сохранением');
+    await page.locator('#mode').click();
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    eq(await page.locator('#body').count(), 0, '#body после выхода в чтение');
+    const txt = await text(page, '#app .reader');
+    assert(txt.includes('Обновлённый через «Ещё» текст'), 'обновлённый текст не виден в .reader');
+    assert(txt.includes(B), 'заголовок B пропал из .reader');
+    return `сохранено при переключении (до клика: ${pending})`;
+  })) return;
+
+  if (!await step('#delete → confirm cancel: B и её текст остаются, переживают reload', async () => {
+    await page.locator('#more').click();
+    await page.locator('#more-menu').waitFor({ state: 'visible' });
+    const info = await withConfirm(page, false);
+    eq(info.type, 'confirm', 'тип диалога');
+    eq(info.message, 'Удалить заметку?', 'текст confirm');
+    await page.keyboard.press('Escape');
+    await page.locator('#more-menu').waitFor({ state: 'hidden' });
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    eq(await text(page, '#app .reader h1'), B, 'активная заметка после cancel + reload');
+    assert((await text(page, '#app .reader')).includes('Обновлённый через «Ещё» текст'), 'обновлённый текст потерян после cancel');
+    return 'cancel: B осталась и пережила reload';
+  })) return;
+
+  if (!await step('#delete → confirm accept: B исчезает (в т.ч. после reload), открывается свежайшая A', async () => {
+    await page.locator('#more').click();
+    await page.locator('#more-menu').waitFor({ state: 'visible' });
+    const info = await withConfirm(page, true);
+    eq(info.type, 'confirm', 'тип диалога');
+    await page.waitForFunction((t) => document.querySelector('#app .reader h1')?.textContent?.trim() === t, A, { timeout: T.action });
+    assert(!(await text(page, '#app .reader')).includes(B), 'B всё ещё видна в .reader');
+    assert((await text(page, '#app .reader')).includes('Первая заметка'), 'A не открылась');
+    await page.locator('#menu').click();
+    await page.locator('#drawer').waitFor({ state: 'visible' });
+    let titles = (await page.locator('#drawer-list .note[data-path]').allInnerTexts()).map((s) => s.trim());
+    assert(!titles.includes(B) && titles.includes(A), `список до reload: ${titles.join(' | ')}`);
+    await page.keyboard.press('Escape');
+    await page.locator('#drawer').waitFor({ state: 'hidden' });
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    eq(await text(page, '#app .reader h1'), A, 'A после reload');
+    await page.locator('#menu').click();
+    titles = (await page.locator('#drawer-list .note[data-path]').allInnerTexts()).map((s) => s.trim());
+    assert(titles.length === 2 && !titles.includes(B) && titles.includes(A), `список после reload: ${titles.join(' | ')}`);
+    await page.keyboard.press('Escape');
+    await page.locator('#drawer').waitFor({ state: 'hidden' });
+    return `B удалена (и после reload); открыта A; осталось ${titles.length}`;
+  })) return;
+
+  await step('удалить A, затем welcome → .empty-vault с #new, счётчик 0', async () => {
+    await page.locator('#more').click();
+    await page.locator('#more-menu').waitFor({ state: 'visible' });
+    await withConfirm(page, true);
+    await page.waitForFunction(() => document.querySelector('#app .reader h1')?.textContent?.trim() === 'Добро пожаловать', undefined, { timeout: T.action });
+    await page.locator('#more').click();
+    await page.locator('#more-menu').waitFor({ state: 'visible' });
+    await withConfirm(page, true);
+    await page.locator('.empty-vault').waitFor({ state: 'visible' });
+    eq(await text(page, '.empty-vault h1'), 'Здесь пока пусто', 'заголовок .empty-vault');
+    assert(await page.locator('#new').isVisible(), '#new не виден в пустом хранилище');
+    eq(await page.locator('.reader').count(), 0, '.reader в пустом хранилище');
+    eq((await text(page, '.dock .tab-count')), '0', 'счётчик вкладок');
+    return 'A → welcome → .empty-vault + #new (0 вкладок)';
+  });
+}
+
+async function drawerFlow({ page }) {
+  const extra = 'список-' + RUN;
+  if (!await step('подготовка: вторая заметка и #menu → #drawer.drawer.on + #scrim, .drawer-title = Lava', async () => {
+    await go(page);
+    await createViaUI(page, extra, `# ${extra}\n\nТекст для списка.`);
+    await page.locator('#menu').click();
+    await page.locator('#drawer.drawer.on').waitFor({ state: 'visible' });
+    assert(await page.locator('#scrim').isVisible(), '#scrim не виден');
+    eq(await text(page, '.drawer-title'), 'Lava', '.drawer-title');
+    return '.drawer.drawer.on + #scrim, заголовок Lava';
+  })) return;
+
+  if (await step('#drawer-list .note[data-path]: 2 заметки, ровно одна активная .on с aria-current', async () => {
+    const notes = page.locator('#drawer-list .note[data-path]');
+    eq(await notes.count(), 2, 'количество заметок');
+    const titles = (await notes.allInnerTexts()).map((s) => s.trim());
+    assert(titles.includes(extra) && titles.includes('Добро пожаловать'), `состав списка: ${titles.join(' | ')}`);
+    const active = page.locator('#drawer-list .note.on');
+    eq(await active.count(), 1, 'активных .on');
+    eq((await active.innerText()).trim(), extra, 'активная заметка');
+    eq(await active.getAttribute('aria-current'), 'true', 'aria-current активной');
+    return titles.join(' | ');
+  })) await step('скриншот drawer.png', () => shot(page, 'drawer'));
+
+  await step('#kind-toggle → .kind-menu из 4 .kind; Аудио → .drawer-empty; назад в Заметки → 2 заметки', async () => {
+    await page.locator('#kind-toggle').click();
+    await page.locator('.kind-menu').waitFor({ state: 'visible' });
+    const kinds = page.locator('.kind-menu .kind[data-kind]');
+    eq(await kinds.count(), 4, 'количество категорий');
+    eq((await kinds.evaluateAll((els) => els.map((e) => e.dataset.kind))).join(','), 'notes,audio,images,videos', 'порядок категорий');
+    await page.locator('.kind[data-kind="audio"]').click();
+    await page.locator('.drawer-empty').waitFor({ state: 'visible' });
+    eq(await page.locator('#drawer-list .note').count(), 0, 'заметки после фильтра Аудио');
+    assert((await text(page, '#kind-toggle')).includes('Аудио'), '#kind-toggle не показывает Аудио');
+    await page.locator('#kind-toggle').click();
+    await page.locator('.kind-menu').waitFor({ state: 'visible' });
+    await page.locator('.kind[data-kind="notes"]').click();
+    await page.locator('#drawer-list .note').first().waitFor({ state: 'visible' });
+    eq(await page.locator('#drawer-list .note').count(), 2, 'заметки после возврата к Заметкам');
+    assert((await text(page, '#kind-toggle')).includes('Заметки'), '#kind-toggle не показывает Заметки');
+    return 'notes/audio/images/videos → Аудио пусто → Заметки снова 2';
+  });
+
+  if (await step('выбор заметки в #drawer-list → чтение выбранной, drawer закрыт, .on переехал', async () => {
+    await page.locator('#drawer-list .note', { hasText: 'Добро пожаловать' }).click();
+    await page.locator('#drawer').waitFor({ state: 'hidden' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    eq(await text(page, '#app .reader h1'), 'Добро пожаловать', 'открытая заметка');
+    await page.locator('#menu').click();
+    await page.locator('#drawer').waitFor({ state: 'visible' });
+    eq((await page.locator('#drawer-list .note.on').innerText()).trim(), 'Добро пожаловать', 'активная .on после выбора');
+    return 'открыта выбранная; активная .on обновилась';
+  })) {
+    await step('drawer закрывается Escape (без #drawer и #scrim)', async () => {
+      await page.keyboard.press('Escape');
+      await page.locator('#drawer').waitFor({ state: 'hidden' });
+      eq(await page.locator('#scrim').count(), 0, '#scrim остался');
+      return 'Escape → закрыт';
+    });
+  }
+
+  await step('drawer закрывается кликом по видимой части #scrim', async () => {
+    await page.locator('#menu').click();
+    await page.locator('#drawer').waitFor({ state: 'visible' });
+    const box = await page.locator('#scrim').boundingBox();
+    assert(box, 'нет boundingBox #scrim');
+    await page.locator('#scrim').click({ position: { x: box.width - 12, y: Math.round(box.height / 2) } });
+    await page.locator('#drawer').waitFor({ state: 'hidden' });
+    eq(await page.locator('#scrim').count(), 0, '#scrim остался');
+    return 'клик по #scrim правее drawer → закрыт';
+  });
+
+  await step('#drawer-search → #search-screen (drawer закрыт); #search-close → чтение', async () => {
+    await page.locator('#menu').click();
+    await page.locator('#drawer').waitFor({ state: 'visible' });
+    await page.locator('#drawer-search').click();
+    await page.locator('#search-screen').waitFor({ state: 'visible' });
+    eq(await page.locator('#drawer').count(), 0, '#drawer под поиском');
+    assert(await page.locator('#search').isVisible(), '#search не виден');
+    await page.locator('#search-close').click();
+    await page.locator('#search-screen').waitFor({ state: 'hidden' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    return '#drawer-search → #search-screen → #search-close → .reader';
+  });
+}
+
+async function searchFlow({ page }) {
+  const word = 'zephyr' + RUN;
+  const body = `# ${word}\n\nУникальный текст поиска ${word}.`;
+  if (!await step('подготовка: заметка с уникальным словом; #search-open → #search-screen, поле пустое, 2 результата', async () => {
+    await go(page);
+    await createViaUI(page, word, body);
+    await page.locator('#search-open').click();
+    await page.locator('#search-screen').waitFor({ state: 'visible' });
+    const input = page.locator('#search');
+    assert(await input.isVisible(), '#search не виден');
+    eq(await input.inputValue(), '', 'начальное значение #search');
+    eq(await page.locator('.search-result[data-path]').count(), 2, 'без запроса должны быть все заметки');
+    assert(await page.locator('#search-clear').isHidden(), '#search-clear должен быть скрыт при пустом поле');
+    return 'поле пустое, 2 заметки, #search-clear скрыт';
+  })) return;
+
+  if (!await step('pressSequentially: посимвольный ввод сохраняет все символы; фильтр → ровно 1 результат', async () => {
+    const input = page.locator('#search');
+    await input.pressSequentially(word, { delay: 20, timeout: T.action });
+    eq(await input.inputValue(), word, 'значение #search после pressSequentially');
+    await page.waitForFunction(() => document.querySelectorAll('.search-result[data-path]').length === 1, undefined, { timeout: T.action });
+    eq(await page.locator('.search-result[data-path]').count(), 1, 'количество результатов');
+    eq(await text(page, '.search-result-title'), word, 'найденная заметка');
+    assert(await page.locator('#search-clear').isVisible(), '#search-clear не появился после ввода');
+    return `${word.length} символов → 1 результат «${word}»`;
+  })) return;
+
+  await step('скриншот search.png', () => shot(page, 'search'));
+
+  if (await step('#search-clear очищает поле и фильтр: снова 2 результата, #search-clear скрыт', async () => {
+    await page.locator('#search-clear').click();
+    eq(await page.locator('#search').inputValue(), '', 'значение #search после clear');
+    assert(await page.locator('#search-clear').isHidden(), '#search-clear не скрылся');
+    await page.waitForFunction(() => document.querySelectorAll('.search-result[data-path]').length === 2, undefined, { timeout: T.action });
+    eq(await page.locator('#search-empty').count(), 0, '#search-empty при пустом запросе');
+    return 'clear: поле пустое → 2 заметки, кнопка скрыта';
+  })) {
+    if (await step('клик по .search-result → заметка открывается в чтении, #search-screen закрыт', async () => {
+      await page.locator('#search').pressSequentially(word, { delay: 10, timeout: T.action });
+      eq(await page.locator('#search').inputValue(), word, 'значение #search после повтора');
+      await page.waitForFunction(() => document.querySelectorAll('.search-result[data-path]').length === 1, undefined, { timeout: T.action });
+      await page.locator('.search-result[data-path]').click();
+      await page.locator('#search-screen').waitFor({ state: 'hidden' });
+      await page.locator('#app .reader').waitFor({ state: 'visible' });
+      eq(await page.locator('#body').count(), 0, '#body после перехода из поиска');
+      eq(await text(page, '#app .reader h1'), word, 'заголовок открытой заметки');
+      assert((await text(page, '#app .reader')).includes('Уникальный текст поиска'), 'тело найденной заметки не видно');
+      return 'поиск → чтение найденной заметки';
+    })) {
+      await step('нет совпадений → #search-empty; #search-close закрывает и возвращает чтение', async () => {
+        await page.locator('#search-open').click();
+        await page.locator('#search-screen').waitFor({ state: 'visible' });
+        await page.locator('#search').fill('нет-такого-' + RUN);
+        await page.locator('#search-empty').waitFor({ state: 'visible' });
+        eq(await page.locator('.search-result[data-path]').count(), 0, 'результатов для несуществующего слова');
+        assert((await text(page, '#search-empty')).includes('Ничего не найдено'), 'текст #search-empty');
+        await page.locator('#search-close').click();
+        await page.locator('#search-screen').waitFor({ state: 'hidden' });
+        eq(await text(page, '#app .reader h1'), word, 'заголовок после #search-close');
+        return '#search-empty; #search-close → .reader на месте';
       });
+    }
+  }
+
+  await step('#more → #more-search открывает #search-screen; Escape закрывает', async () => {
+    await page.locator('#more').click();
+    await page.locator('#more-menu').waitFor({ state: 'visible' });
+    await page.locator('#more-search').click();
+    await page.locator('#search-screen').waitFor({ state: 'visible' });
+    await page.keyboard.press('Escape');
+    await page.locator('#search-screen').waitFor({ state: 'hidden' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    return '#more-search → поиск → Escape → чтение';
+  });
+}
+
+async function markdownFlow({ page }) {
+  const target = 'Цель-' + RUN;
+  const title = 'Разметка-' + RUN;
+  const targetBody = `# ${target}\n\nЦелевая заметка открыта по вики-ссылке.`;
+  const sourceBody = [`# Заголовок ${RUN}`, '', `**Жирный текст ${RUN}**`, '', '- первый пункт', '- второй пункт', '', `Ссылка: [[${target}]]`].join('\n');
+  if (!await step('подготовка: две заметки — цель и источник с H1/bold/списком/[[wikilink]]; переход в чтение', async () => {
+    await go(page);
+    await createViaUI(page, target, targetBody);
+    await createViaUI(page, title, sourceBody);
+    await page.locator('#more').click();
+    await page.locator('#more-menu').waitFor({ state: 'visible' });
+    await page.locator('#mode').click();
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    return 'цель и источник сохранены; включено чтение';
+  })) return;
+
+  if (!await step('Markdown в .reader: H1, <strong>, список <ul><li>', async () => {
+    eq(await text(page, '.reader h1'), `Заголовок ${RUN}`, 'H1');
+    eq(await text(page, '.reader strong'), `Жирный текст ${RUN}`, 'жирный текст');
+    eq(await page.locator('.reader ul li').count(), 2, 'пунктов списка');
+    const items = (await page.locator('.reader ul li').allInnerTexts()).map((s) => s.trim());
+    assert(items[0] === 'первый пункт' && items[1] === 'второй пункт', `пункты: ${items.join(' | ')}`);
+    return 'H1 + <strong> + 2×<li>';
+  })) return;
+
+  await step('.wikilink — активная <button> на существующую заметку; клик открывает цель', async () => {
+    const link = page.locator('.reader .wikilink:not(.missing)');
+    eq(await link.count(), 1, 'ссылок на существующую заметку');
+    eq(await link.evaluate((el) => el.tagName), 'BUTTON', 'тег .wikilink');
+    eq((await link.innerText()).trim(), target, 'текст .wikilink');
+    await link.click();
+    await page.waitForFunction((t) => document.querySelector('#app .reader h1')?.textContent?.trim() === t, target, { timeout: T.action });
+    assert((await text(page, '#app .reader')).includes('Целевая заметка открыта по вики-ссылке'), 'текст целевой заметки не виден');
+    eq(await page.locator('.reader .wikilink').count(), 0, 'цель всё ещё содержит ссылку');
+    return `клик [[${target}]] → цель открыта в чтении`;
+  });
+}
+
+async function offlineFlow({ page, context }) {
+  const title = 'Офлайн-' + RUN;
+  const body = `# ${title}\n\nТекст читается без сети ${RUN}.`;
+  if (!await step('SW: дождаться controller; в Cache Storage есть оболочка, manifest, JS и CSS', async () => {
+    await go(page);
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller, undefined, { timeout: T.nav });
+    const info = await page.evaluate(async () => {
+      const keys = (await caches.keys()).filter((k) => k.startsWith('lava-own-'));
+      const entries = [];
+      for (const k of keys) entries.push(...(await (await caches.open(k)).keys()).map((r) => new URL(r.url).pathname));
+      return { controller: navigator.serviceWorker.controller?.scriptURL ?? null, keys, entries };
     });
-  });
-}
+    assert((info.controller || '').endsWith('/sw.js'), `controller=${info.controller}`);
+    assert(info.keys.length >= 1, 'нет кэша lava-own-*');
+    for (const need of ['/index.html', '/manifest.webmanifest']) assert(info.entries.includes(need), `в кэше нет ${need}`);
+    assert(info.entries.some((e) => e.endsWith('.js')) && info.entries.some((e) => e.endsWith('.css')), 'в кэше нет JS/CSS');
+    return `controller=sw.js · ${info.keys.join(', ')} · ${info.entries.length} URL`;
+  })) return;
 
-// ----------------------------------------------------------------------------- сборка: снимок
-function walkFiles(dir, base = dir, out = []) {
-  const names = fs.readdirSync(dir).sort();
-  for (const name of names) {
-    const full = path.join(dir, name);
-    const st = fs.statSync(full);
-    if (st.isDirectory()) walkFiles(full, base, out);
-    else if (st.isFile()) out.push({ rel: path.relative(base, full).replaceAll('\\', '/'), full, bytes: st.size, mtime: st.mtime.toISOString() });
-  }
-  return out;
-}
+  if (!await step('создать заметку и сохранить; online reload под SW → она читается, controller на месте', async () => {
+    await createViaUI(page, title, body);
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    eq(await text(page, '#app .reader h1'), title, 'заголовок после online reload');
+    assert((await text(page, '#app .reader')).includes('читается без сети'), 'текст после online reload');
+    assert(await page.evaluate(() => !!navigator.serviceWorker.controller), 'после reload нет controller');
+    return 'online reload: SW контролирует, заметка из IndexedDB читается';
+  })) return;
 
-function snapshotBuild(distDir) {
-  return walkFiles(distDir).map((f) => {
-    const buf = fs.readFileSync(f.full);
-    const ext = path.extname(f.rel).toLowerCase();
-    return {
-      ...f,
-      sha256: sha256(buf),
-      gzipBytes: ext === '.js' || ext === '.css' || ext === '.html' ? zlib.gzipSync(buf, { level: 9 }).length : null,
-    };
-  });
-}
-
-function snapshotSources() {
-  const list = [
-    'own-pwa/main.ts',
-    'own-pwa/theme.css',
-    'own-pwa/index.html',
-    'own-pwa/public/sw.js',
-    'own-pwa/vite.config.ts',
-    'docs/own-pwa/SPEC.md',
-    'package.json',
-  ];
   try {
-    for (const f of fs.readdirSync(path.join(REPO_ROOT, 'src', 'own-core'))) {
-      if (f.endsWith('.ts')) list.push('src/own-core/' + f);
-    }
-  } catch {
-    /* ignore */
-  }
-  const out = [];
-  for (const rel of list) {
-    try {
-      const buf = fs.readFileSync(path.join(REPO_ROOT, rel));
-      out.push({ rel, bytes: buf.length, sha256: sha256(buf) });
-    } catch {
-      /* файла нет — пропускаем */
-    }
-  }
-  return out;
-}
-
-// ----------------------------------------------------------------------------- учёт проверок
-const results = [];
-let currentEnv = null;
-
-function pass(name, detail) {
-  results.push({ name, status: 'PASS', detail: detail || '' });
-  console.log('PASS  ' + name + (detail ? ' — ' + detail : ''));
-}
-function fail(name, detail) {
-  results.push({ name, status: 'FAIL', detail: detail || '' });
-  console.log('FAIL  ' + name + ' — ' + detail);
-}
-function skip(name, detail) {
-  results.push({ name, status: 'SKIP', detail: detail || '' });
-  console.log('SKIP  ' + name + (detail ? ' — ' + detail : ''));
-}
-
-/**
- * Прогоняет шаги suite. Упавший шаг (если не soft) помечает остальные шаги как SKIP.
- * soft-шаг фиксируется как FAIL, но сценарий продолжается.
- */
-async function runSuite(title, steps, env) {
-  let abortedBy = null;
-  let idx = 0;
-  for (const s of steps) {
-    idx++;
-    const name = title + ' › ' + s.name;
-    if (abortedBy) {
-      skip(name, 'пропущено: упал шаг «' + abortedBy + '»');
-      continue;
-    }
-    try {
-      const value = await s.fn();
-      pass(name, typeof value === 'string' ? value : '');
-    } catch (e) {
-      fail(name, errorText(e));
-      if (!s.soft) abortedBy = s.name;
-      if (env && env.page && !env.page.isClosed()) {
-        try {
-          const file = path.join(env.screensDir, 'fail-' + slug(title) + '-' + idx + '.png');
-          await env.page.screenshot({ path: file, timeout: 4000 });
-        } catch {
-          /* скриншот падения — не критично */
-        }
-      }
-    }
-  }
-}
-
-// ----------------------------------------------------------------------------- сбор метрик страницы
-async function installMetrics(context) {
-  await context.addInitScript(() => {
-    if (window.top !== window) return;
-    const m = {
-      start: performance.now(),
-      domContentLoaded: null,
-      firstAppChild: null,
-      listAt: null,
-      noteAt: null,
-      editorAt: null,
-      readerAt: null,
-    };
-    try {
-      Object.defineProperty(window, '__ownMetrics', { value: m, configurable: true });
-    } catch {
-      /* ignore */
-    }
-    const q = (sel) => document.querySelector(sel);
-    const check = () => {
-      const t = performance.now();
-      const app = q('#app');
-      if (m.firstAppChild === null && app && app.children.length > 0) m.firstAppChild = t;
-      if (m.listAt === null && q('.list')) m.listAt = t;
-      if (m.noteAt === null && q('.note')) m.noteAt = t;
-      if (m.editorAt === null && q('#body')) m.editorAt = t;
-      if (m.readerAt === null && q('.reader')) m.readerAt = t;
-    };
-    document.addEventListener('DOMContentLoaded', () => {
-      m.domContentLoaded = performance.now();
-      check();
+    await context.setOffline(true);
+    await step('setOffline(true) + reload → оболочка из кэша, созданная заметка читается, onLine=false', async () => {
+      await page.reload({ waitUntil: 'load' });
+      await page.locator('#app .reader').waitFor({ state: 'visible' });
+      eq(await text(page, '#app .reader h1'), title, 'заголовок offline reload');
+      assert((await text(page, '#app .reader')).includes('читается без сети'), 'текст offline reload');
+      const st = await page.evaluate(() => ({
+        online: navigator.onLine, controlled: !!navigator.serviceWorker.controller, bg: getComputedStyle(document.body).backgroundColor,
+      }));
+      eq(st.online, false, 'navigator.onLine offline');
+      assert(st.controlled, 'offline reload без controller');
+      eq(st.bg, 'rgb(255, 255, 255)', 'фон offline');
+      return 'onLine=false, controller есть, H1 и текст на месте';
     });
-    try {
-      new MutationObserver(check).observe(document, { childList: true, subtree: true });
-    } catch {
-      /* ignore */
-    }
-  });
+  } finally { await context.setOffline(false).catch(() => {}); }
 }
 
-async function readInPageMetrics(page) {
-  return await page.evaluate(() => {
-    const m = window.__ownMetrics ? { ...window.__ownMetrics } : {};
-    const nav = performance.getEntriesByType('navigation')[0];
-    const paints = {};
-    for (const p of performance.getEntriesByType('paint')) paints[p.name] = p.startTime;
-    return {
-      ...m,
-      fcp: paints['first-contentful-paint'] ?? null,
-      domContentLoadedEventEnd: nav ? nav.domContentLoadedEventEnd : null,
-      loadEventEnd: nav ? nav.loadEventEnd : null,
-      now: performance.now(),
-      innerWidth: window.innerWidth,
-    };
-  });
-}
-
-// ----------------------------------------------------------------------------- сеть и ошибки
-function attachNet(page) {
-  const net = {
-    phase: 'boot',
-    responses: [],
-    failed: [],
-    consoleErrors: [],
-    pageErrors: [],
-    pending: [],
-  };
-  page.on('response', (response) => {
-    const entry = {
-      phase: net.phase,
-      url: response.url(),
-      status: response.status(),
-      resourceType: response.request().resourceType(),
-      fromSW: false,
-      size: null,
-      error: null,
-    };
-    try {
-      entry.fromSW = response.fromServiceWorker();
-    } catch {
-      /* ignore */
-    }
-    const p = (async () => {
-      try {
-        const body = await response.body();
-        entry.size = body ? body.length : 0;
-      } catch (e) {
-        entry.error = errorText(e).slice(0, 160);
-      }
-    })();
-    net.pending.push(p);
-    net.responses.push(entry);
-  });
-  page.on('requestfailed', (request) => {
-    net.failed.push({
-      phase: net.phase,
-      url: request.url(),
-      resourceType: request.resourceType(),
-      failure: (request.failure() && request.failure().errorText) || 'unknown',
-    });
-  });
-  page.on('console', (msg) => {
-    if (msg.type() === 'error') {
-      net.consoleErrors.push({ phase: net.phase, text: msg.text(), location: msg.location() });
-    }
-  });
-  page.on('pageerror', (err) => {
-    net.pageErrors.push({ phase: net.phase, text: err.message, stack: String(err.stack || '').split('\n').slice(0, 4).join('\n') });
-  });
-  net.flush = async () => {
-    await Promise.all(net.pending);
-  };
-  net.errorsIn = (phases) => ({
-    console: net.consoleErrors.filter((e) => phases.includes(e.phase)),
-    page: net.pageErrors.filter((e) => phases.includes(e.phase)),
-    failed: net.failed.filter((e) => phases.includes(e.phase)),
-  });
-  return net;
-}
-
-function errorsSummary(e) {
-  const parts = [];
-  for (const c of e.console) parts.push('console: ' + String(c.text).slice(0, 200));
-  for (const p of e.page) parts.push('pageerror: ' + String(p.text).slice(0, 200));
-  for (const f of e.failed) parts.push('requestfailed: ' + shortUrl(f.url) + ' ' + f.failure);
-  return parts;
-}
-
-/** Падение, если есть console errors или pageerror. requestfailed перечисляем текстом, не валим. */
-function assertNoErrors(e, where) {
-  const parts = errorsSummary(e);
-  const hard = e.console.length + e.page.length;
-  assert(hard === 0, where + ': ошибок ' + hard + ' — ' + parts.slice(0, 5).join(' | ') + (parts.length > 5 ? ' …' : ''));
-}
-
-async function measure(env, phaseName, wallMs) {
-  const net = env.net;
-  await net.flush();
-  await sleep(120);
-  await net.flush();
-  const inpage = await readInPageMetrics(env.page).catch(() => null);
-  const mine = net.responses.filter((r) => r.phase === phaseName);
-  const sum = (type) => mine.filter((r) => r.resourceType === type).reduce((a, r) => a + (r.size || 0), 0);
-  const errs = net.errorsIn([phaseName]);
-  const rec = {
-    label: env.label,
-    view: env.view,
-    phase: phaseName,
-    at: new Date().toISOString(),
-    wallMs: wallMs ?? null,
-    inpage,
-    jsBytes: sum('script'),
-    cssBytes: sum('stylesheet'),
-    htmlBytes: sum('document'),
-    requests: mine.length,
-    jsResponses: mine
-      .filter((r) => r.resourceType === 'script')
-      .map((r) => ({ file: shortUrl(r.url), bytes: r.size, status: r.status, fromSW: r.fromSW, bodyError: r.error })),
-    cssResponses: mine
-      .filter((r) => r.resourceType === 'stylesheet')
-      .map((r) => ({ file: shortUrl(r.url), bytes: r.size, status: r.status, fromSW: r.fromSW, bodyError: r.error })),
-    documentResponses: mine
-      .filter((r) => r.resourceType === 'document')
-      .map((r) => ({ file: shortUrl(r.url), bytes: r.size, status: r.status, fromSW: r.fromSW, bodyError: r.error })),
-    errors: { console: errs.console.length, page: errs.page.length, failed: errs.failed.length },
-    serverRequests: env.server.log
-      .filter((l) => l.phase === env.label + ':' + phaseName)
-      .map((l) => ({ path: shortUrl(l.url), status: l.status, bytes: l.bytes })),
-  };
-  env.measurements.push(rec);
-  return rec;
-}
-
-async function takeShot(env, name) {
-  if (!name) throw new Error('имя скриншота не задано');
-  await fsp.mkdir(env.screensDir, { recursive: true });
-  const file = path.join(env.screensDir, name);
-  await env.page.screenshot({ path: file, fullPage: false });
-  if (!screenshotsTaken.includes(name)) screenshotsTaken.push(name);
-  const st = await fsp.stat(file);
-  return name + ' (' + st.size + ' Б)';
-}
-
-// ----------------------------------------------------------------------------- DOM-хелперы (адаптируются под режим чтения)
-async function isEditorOpen(page) {
-  const body = page.locator('#body');
-  try {
-    return (await body.count()) > 0 && (await body.first().isVisible());
-  } catch {
-    return false;
-  }
-}
-
-async function isReaderOpen(page) {
-  for (const sel of ADAPT.readerSelectors) {
-    const loc = page.locator(sel);
-    try {
-      if ((await loc.count()) > 0 && (await loc.first().isVisible())) return true;
-    } catch {
-      /* next */
-    }
-  }
-  return false;
-}
-
-async function currentMode(page) {
-  if (await isEditorOpen(page)) return 'editor';
-  if (await isReaderOpen(page)) return 'reader';
-  return 'display';
-}
-
-function modeLabel(mode) {
-  if (mode === 'editor') return 'редактор (#body)';
-  if (mode === 'reader') return 'чтение (.reader)';
-  return 'другая разметка (innerText #app)';
-}
-
-/** Если заметка открылась в чтении — ищем кнопку/переключатель «редактировать». */
-async function ensureEditor(page) {
-  if (await isEditorOpen(page)) return 'already-editor';
-  const custom = process.env.OWN_EDIT_SELECTOR;
-  const selector = custom || ADAPT.editToggleSelectors.join(', ');
-  let clicked = null;
-  try {
-    const candidates = page.locator(selector);
-    const n = Math.min(await candidates.count(), 12);
-    for (let i = 0; i < n; i++) {
-      const el = candidates.nth(i);
-      if (!(await el.isVisible().catch(() => false))) continue;
-      try {
-        await el.click({ timeout: 1500 });
-        clicked = i;
-        await page.locator('#body').first().waitFor({ state: 'visible', timeout: 1800 });
-        return 'clicked[' + i + '] ' + selector;
-      } catch {
-        /* пробуем следующий кандидат */
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-  return (await isEditorOpen(page)) ? 'editor' : clicked === null ? null : 'clicked-no-editor';
-}
-
-async function readOpenedNote(page) {
-  if (await isEditorOpen(page)) {
-    let title = null;
-    let text = null;
-    try {
-      title = await page.inputValue('#title');
-    } catch {
-      /* ignore */
-    }
-    try {
-      text = await page.inputValue('#body');
-    } catch {
-      /* ignore */
-    }
-    return { mode: 'editor', title, text };
-  }
-  for (const sel of ADAPT.readerSelectors) {
-    const loc = page.locator(sel);
-    try {
-      if ((await loc.count()) > 0 && (await loc.first().isVisible())) {
-        return { mode: 'reader', title: null, text: await loc.first().innerText() };
-      }
-    } catch {
-      /* next */
-    }
-  }
-  return { mode: 'display', title: null, text: await page.locator('#app').innerText().catch(() => '') };
-}
-
-async function listTitles(page) {
-  return await page.locator('.list .note').evaluateAll((els) => els.map((el) => (el.textContent || '').replace(/\s+/g, ' ').trim()));
-}
-
-async function ensureList(page) {
-  if (await page.locator('.list').first().isVisible().catch(() => false)) return;
-  const back = page.locator('#back');
-  if (await back.first().isVisible().catch(() => false)) {
-    await back.first().click();
-  }
-  await page.locator('.list').first().waitFor({ state: 'visible', timeout: 6000 });
-}
-
-async function openNote(page, title) {
-  await ensureList(page);
-  const note = page.locator('.list .note').filter({ hasText: title }).first();
-  await note.waitFor({ state: 'visible', timeout: 6000 });
-  await note.click();
-  await page.locator('#back').first().waitFor({ state: 'visible', timeout: 6000 });
-  await Promise.race([
-    page.locator('#body').first().waitFor({ state: 'visible', timeout: 3500 }).catch(() => {}),
-    page.locator(ADAPT.readerSelectors.join(', ')).first().waitFor({ state: 'visible', timeout: 3500 }).catch(() => {}),
-  ]);
-}
-
-async function readSnapshot(page) {
-  return await page.evaluate(
-    (dbName) =>
-      new Promise((resolve, reject) => {
-        const req = indexedDB.open(dbName, 1);
-        req.onerror = () => reject(req.error || new Error('idb open error'));
-        req.onsuccess = () => {
-          const db = req.result;
-          try {
-            if (!db.objectStoreNames.contains('vault')) {
-              db.close();
-              resolve({ version: 1, notes: [], missingStore: true });
-              return;
-            }
-            const tx = db.transaction('vault', 'readonly');
-            const g = tx.objectStore('vault').get('current');
-            g.onsuccess = () => {
-              db.close();
-              resolve(g.result || { version: 1, notes: [] });
-            };
-            g.onerror = () => {
-              db.close();
-              reject(g.error);
-            };
-          } catch (e) {
-            try {
-              db.close();
-            } catch {
-              /* ignore */
-            }
-            reject(e);
-          }
-        };
-      }),
-    DB_NAME,
-  );
-}
-
-async function reloadAndWaitForList(env, phaseName) {
-  env.net.phase = phaseName;
-  env.server.setPhase(env.label + ':' + phaseName);
-  await env.net.flush();
-  const t0 = performance.now();
-  await env.page.reload({ waitUntil: 'domcontentloaded', timeout: 20000 });
-  await env.page.waitForSelector('.list .note', { state: 'visible', timeout: 10000 });
-  const wallMs = Math.round((performance.now() - t0) * 10) / 10;
-  return await measure(env, phaseName, wallMs);
-}
-
-async function cacheInventory(page) {
-  return await page.evaluate(async () => {
-    const required = Array.from(document.querySelectorAll('script[src], link[rel="stylesheet"][href]')).map(
-      (el) => new URL(el.getAttribute('src') || el.getAttribute('href'), location.href).href,
-    );
-    const names = await caches.keys();
-    const cached = [];
-    for (const name of names) {
-      const cache = await caches.open(name);
-      for (const req of await cache.keys()) cached.push(req.url);
-    }
-    const set = new Set(cached);
-    return {
-      required,
-      cacheNames: names,
-      cached,
-      missing: required.filter((u) => !set.has(u)),
-      hasController: !!navigator.serviceWorker.controller,
-    };
-  });
-}
-
-async function waitServiceWorkerReady(page, timeout = 10000) {
-  return await page.evaluate(async (ms) => {
-    if (!('serviceWorker' in navigator)) return { supported: false };
-    const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve({ timeout: true }), ms));
-    const ready = navigator.serviceWorker.ready.then((reg) => ({
-      active: reg.active ? reg.active.state : null,
-      scriptURL: reg.active ? reg.active.scriptURL : null,
-      scope: reg.scope,
+async function desktopRead({ page }) {
+  if (!await step('desktop 1440×900: старт в чтении, .reader и h1 «Добро пожаловать», без #body', async () => {
+    await go(page);
+    eq(await text(page, '#app .reader h1'), 'Добро пожаловать', 'заголовок');
+    eq(await page.locator('#body').count(), 0, '#body в чтении');
+    return 'h1 «Добро пожаловать»';
+  })) return;
+  await step('desktop: белый фон, .ic, #app ≤ 760px, нет горизонтального скролла', async () => {
+    const v = await page.evaluate(() => ({
+      bg: getComputedStyle(document.body).backgroundColor, sw: document.documentElement.scrollWidth, iw: innerWidth,
+      app: Math.round(document.querySelector('#app').getBoundingClientRect().width), icons: document.querySelectorAll('svg.ic').length,
     }));
-    const res = await Promise.race([ready, timeoutPromise]);
-    return { supported: true, ...res, controller: !!navigator.serviceWorker.controller };
-  }, timeout);
-}
-
-// ----------------------------------------------------------------------------- основной сценарий (mobile / desktop)
-async function runCoreFlow(browser, server, outDir, opts) {
-  const { label, view, shots } = opts;
-  const vp = VIEWPORTS[view];
-  const context = await browser.newContext({
-    viewport: { width: vp.width, height: vp.height },
-    isMobile: vp.isMobile,
-    hasTouch: vp.isMobile,
-    locale: 'ru-RU',
-    colorScheme: 'dark',
-    deviceScaleFactor: vp.isMobile ? 2 : 1,
+    eq(v.bg, 'rgb(255, 255, 255)', 'фон body');
+    assert(v.sw <= v.iw, `scrollWidth=${v.sw} > viewport=${v.iw}`);
+    assert(v.app > 600 && v.app <= 760, `ширина #app=${v.app}`);
+    assert(v.icons >= 4, `svg.ic=${v.icons}`);
+    return `bg=white, #app=${v.app}px, scrollWidth=${v.sw}≤${v.iw}, svg.ic=${v.icons}`;
   });
-  const page = await context.newPage();
-  await installMetrics(context);
-  const net = attachNet(page);
-  currentEnv = { label, view, page, context, net, server, screensDir: path.join(outDir, 'screens'), measurements: [] };
-  const env = currentEnv;
-  const phase = (p) => {
-    net.phase = p;
-    server.setPhase(label + ':' + p);
-  };
-
-  const S = {
-    title: 'QA заметка ' + RUN_TAG,
-    marker: 'zephyr' + RUN_TAG,
-    body: '',
-    statusDuring: null,
-    statusSaved: null,
-    notePath: null,
-    reloadRec: null,
-    offlineRec: null,
-    offlineMode: null,
-    editSwitchForDelete: null,
-  };
-  S.body = [
-    '# ' + S.title,
-    '',
-    'Уникальное слово: ' + S.marker + '.',
-    'Вторая строка для проверки сохранения.',
-    '',
-    '- пункт списка один',
-    '- пункт списка два',
-  ].join('\n');
-
-  try {
-    // =========================================================== 1. Первая загрузка
-    phase('load');
-    let firstRec = null;
-    await runSuite(
-      label + ' · 1. Первая загрузка',
-      [
-        {
-          name: 'страница открылась, список заметок отрисован',
-          fn: async () => {
-            const t0 = performance.now();
-            await page.goto(server.url, { waitUntil: 'domcontentloaded', timeout: 25000 });
-            await page.waitForSelector('.list .note', { state: 'visible', timeout: 10000 });
-            const wallMs = Math.round((performance.now() - t0) * 10) / 10;
-            firstRec = await measure(env, 'load', wallMs);
-            return (
-              'goto→список ' + wallMs + ' мс (Node); in-page noteAt ' + fmtMs(firstRec.inpage && firstRec.inpage.noteAt) + ' мс; JS ' + firstRec.jsBytes + ' Б, CSS ' + firstRec.cssBytes + ' Б'
-            );
-          },
-        },
-        {
-          name: 'шапка, приветствие, кнопки #menu/#new видны и влезают в экран',
-          fn: async () => {
-            const info = await page.evaluate(() => {
-              const box = (sel) => {
-                const el = document.querySelector(sel);
-                if (!el) return null;
-                const r = el.getBoundingClientRect();
-                const cs = getComputedStyle(el);
-                return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom, visible: r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' };
-              };
-              const h1 = document.querySelector('.hero h1, h1');
-              return { menu: box('#menu'), add: box('#new'), h1: h1 ? h1.textContent.replace(/\s+/g, ' ').trim() : null, vw: innerWidth, vh: innerHeight, app: box('#app') };
-            });
-            assert(info.menu && info.menu.visible, '#menu не виден');
-            assert(info.add && info.add.visible, '#new не виден');
-            assert(info.menu.w >= 40 && info.menu.h >= 40, '#menu меньше 40px: ' + info.menu.w + '×' + info.menu.h);
-            assert(info.add.w >= 40 && info.add.h >= 40, '#new меньше 40px: ' + info.add.w + '×' + info.add.h);
-            assert(info.menu.x >= 0 && info.add.right <= info.vw + 1, 'кнопки выходят за вьюпорт');
-            assert(info.h1 && info.h1.length > 0, 'приветственный заголовок пуст');
-            return 'h1=«' + info.h1 + '»; #menu ' + Math.round(info.menu.w) + '×' + Math.round(info.menu.h) + '; #new ' + Math.round(info.add.w) + '×' + Math.round(info.add.h);
-          },
-        },
-        {
-          name: 'нет горизонтального переполнения' + (view === 'desktop' ? '; #app ≤ 760px и центрирован' : ''),
-          fn: async () => {
-            const m = await page.evaluate(() => {
-              const app = document.querySelector('#app').getBoundingClientRect();
-              return { vw: innerWidth, docSW: document.documentElement.scrollWidth, bodySW: document.body.scrollWidth, appW: app.width, appCenter: app.left + app.width / 2 };
-            });
-            assert(m.docSW <= m.vw + 1, 'documentElement.scrollWidth=' + m.docSW + ' > innerWidth=' + m.vw);
-            assert(m.bodySW <= m.vw + 1, 'body.scrollWidth=' + m.bodySW + ' > innerWidth=' + m.vw);
-            if (view === 'desktop') {
-              assert(m.appW <= 761, '#app шире 760px: ' + m.appW);
-              assert(Math.abs(m.appCenter - m.vw / 2) <= 2, '#app не центрирован: center=' + m.appCenter + ', vw/2=' + m.vw / 2);
-            }
-            return 'vw=' + m.vw + ', scrollWidth=' + m.docSW + ', #app ' + Math.round(m.appW) + 'px' + (view === 'desktop' ? ', center=' + Math.round(m.appCenter) : '');
-          },
-        },
-        {
-          name: 'приветственная заметка «Добро пожаловать» есть в списке',
-          fn: async () => {
-            const titles = await listTitles(page);
-            assert(titles.length >= 1, 'в .list нет ни одной .note');
-            assert(titles.some((t) => t.includes('Добро пожаловать')), 'нет приветственной заметки; в списке: ' + titles.map((t) => t.slice(0, 40)).join(' / '));
-            return 'заметок в списке: ' + titles.length + '; первая: «' + titles[0].slice(0, 70) + '»';
-          },
-        },
-        {
-          name: 'manifest доступен, JSON валиден, есть name/icons/display/start_url',
-          fn: async () => {
-            const man = await page.evaluate(async () => {
-              const link = document.querySelector('link[rel="manifest"]');
-              if (!link) return { error: 'нет <link rel="manifest">' };
-              try {
-                const res = await fetch(link.href);
-                const ct = res.headers.get('content-type') || '';
-                const text = await res.text();
-                let json = null;
-                try {
-                  json = JSON.parse(text);
-                } catch (e) {
-                  return { href: link.href, status: res.status, contentType: ct, error: 'не JSON: ' + String(e) };
-                }
-                return { href: link.href, status: res.status, contentType: ct, json };
-              } catch (e) {
-                return { error: String(e) };
-              }
-            });
-            assert(!man.error, man.error || 'manifest не прочитан');
-            assert(man.status === 200, 'manifest HTTP ' + man.status);
-            const j = man.json || {};
-            assert(typeof j.name === 'string' && /lava/i.test(j.name), 'manifest.name="' + j.name + '"');
-            assert(Array.isArray(j.icons) && j.icons.length >= 2, 'в manifest меньше двух иконок');
-            assert(typeof j.display === 'string' && j.display.length > 0, 'manifest.display не задан');
-            assert(typeof j.start_url === 'string' && j.start_url.length > 0, 'manifest.start_url не задан');
-            return 'HTTP ' + man.status + ', ' + man.contentType + ', name=«' + j.name + '», icons=' + j.icons.length + ', display=' + j.display;
-          },
-        },
-        { name: 'скриншот первого экрана', soft: true, fn: async () => await takeShot(env, shots.load) },
-        {
-          name: 'нет ошибок консоли и pageerror (первая загрузка)',
-          fn: async () => {
-            const e = net.errorsIn(['load']);
-            assertNoErrors(e, 'первая загрузка');
-            return 'console=0, pageerror=0, requestfailed=' + e.failed.length + (e.failed.length ? ' (' + e.failed.map((f) => shortUrl(f.url)).join(', ') + ')' : '');
-          },
-        },
-      ],
-      env,
-    );
-
-    // =========================================================== 2. Создание и персист
-    phase('create');
-    let modeAfterReload = null;
-    await runSuite(
-      label + ' · 2. Создание, автосохранение, reload',
-      [
-        {
-          name: '#new открывает редактор новой заметки (#title, #body, #status, #back, #save, #delete)',
-          fn: async () => {
-            await page.click('#new');
-            await page.waitForSelector('#body', { state: 'visible', timeout: 6000 });
-            for (const sel of ['#title', '#status', '#back', '#save', '#delete']) {
-              assert(await page.locator(sel).first().isVisible(), sel + ' не виден');
-            }
-            const t = await page.inputValue('#title');
-            return 'открыт редактор новой заметки; #title по умолчанию «' + t + '»';
-          },
-        },
-        {
-          name: 'ввод названия и текста в #title/#body',
-          fn: async () => {
-            await page.fill('#title', S.title);
-            await page.fill('#body', S.body);
-            S.statusDuring = ((await page.textContent('#status')) || '').trim();
-            assert((await page.inputValue('#title')) === S.title, '#title не принял ввод');
-            assert((await page.inputValue('#body')) === S.body, '#body не принял ввод');
-            return 'название ' + S.title.length + ' симв., текст ' + S.body.length + ' симв.; #status сразу после ввода: «' + S.statusDuring + '»';
-          },
-        },
-        {
-          name: 'автосохранение: #status «сохранено» и запись в IndexedDB совпадает с введённым',
-          fn: async () => {
-            const savedNote = await waitFor(
-              async () => {
-                const snap = await readSnapshot(page);
-                const n = (snap.notes || []).find((x) => x.title === S.title);
-                return n && n.body === S.body ? n : null;
-              },
-              { timeout: 7000, label: 'заметка с текстом в IndexedDB' },
-            );
-            S.notePath = savedNote.path;
-            await waitFor(async () => ADAPT.savedStatusRe.test(((await page.textContent('#status')) || '').trim()), { timeout: 3000, label: 'статус «сохранено»' });
-            S.statusSaved = ((await page.textContent('#status')) || '').trim();
-            return 'статус: «' + S.statusDuring + '» → «' + S.statusSaved + '»; IndexedDB(' + DB_NAME + '/vault/current): path=«' + savedNote.path + '», body ' + savedNote.body.length + ' симв.';
-          },
-        },
-        { name: 'скриншот редактора', soft: true, fn: async () => await takeShot(env, shots.editor) },
-        {
-          name: '#back возвращает к списку, созданная заметка в списке',
-          fn: async () => {
-            await page.click('#back');
-            await page.waitForSelector('.list .note', { state: 'visible', timeout: 6000 });
-            const titles = await listTitles(page);
-            assert(titles.some((t) => t.includes(S.title)), 'созданной заметки нет в списке после #back');
-            assert(titles.some((t) => t.includes('Добро пожаловать')), 'пропала приветственная заметка');
-            return 'заметок в списке: ' + titles.length + ' (приветственная + «' + S.title + '»)';
-          },
-        },
-        {
-          name: 'reload: заметка на месте; замер reload→список',
-          fn: async () => {
-            const rec = await reloadAndWaitForList(env, 'reload-after-save');
-            S.reloadRec = rec;
-            const titles = await listTitles(page);
-            assert(titles.some((t) => t.includes(S.title)), 'после reload созданной заметки нет в списке');
-            const doc = rec.documentResponses[0];
-            const js = rec.jsResponses.map((r) => (r.fromSW ? 'SW' : 'net') + ':' + r.bytes).join(',') || '—';
-            const css = rec.cssResponses.map((r) => (r.fromSW ? 'SW' : 'net') + ':' + r.bytes).join(',') || '—';
-            return 'reload→список ' + fmtMs(rec.wallMs) + ' мс (Node), in-page noteAt ' + fmtMs(rec.inpage && rec.inpage.noteAt) + ' мс; JS ' + rec.jsBytes + ' Б [' + js + '], CSS ' + rec.cssBytes + ' Б [' + css + ']; document fromSW=' + (doc ? doc.fromSW : '?');
-          },
-        },
-        {
-          name: 'после reload заметка открывается, название и текст читаются (редактор или .reader)',
-          fn: async () => {
-            net.phase = 'open';
-            await openNote(page, S.title);
-            const info = await readOpenedNote(page);
-            if (info.mode === 'editor') {
-              assert(info.title === S.title, '#title после reload = «' + info.title + '»');
-              assert((info.text || '').replace(/\r\n/g, '\n') === S.body, 'текст #body после reload отличается от сохранённого');
-            } else {
-              const text = (info.text || '').replace(/\s+/g, ' ');
-              assert(text.includes(S.title), 'в режиме «' + info.mode + '» нет названия заметки');
-              assert(text.includes(S.marker), 'в режиме «' + info.mode + '» нет слова «' + S.marker + '»');
-              assert(text.includes('Вторая строка для проверки сохранения'), 'в режиме «' + info.mode + '» нет второй строки');
-            }
-            modeAfterReload = info.mode;
-            return 'режим открытия: ' + modeLabel(info.mode) + '; название и текст на месте';
-          },
-        },
-        {
-          name: 'возврат к списку; нет console errors/pageerror (create/reload/open)',
-          fn: async () => {
-            await ensureList(page);
-            assert((await listTitles(page)).some((t) => t.includes(S.title)), 'после возврата к списку нет созданной заметки');
-            const e = net.errorsIn(['create', 'reload-after-save', 'open']);
-            assertNoErrors(e, 'create/reload/open');
-            net.phase = 'idle';
-            return 'console=0, pageerror=0; режим после reload: ' + modeLabel(modeAfterReload);
-          },
-        },
-      ],
-      env,
-    );
-
-    // =========================================================== 3. Поиск, категории, drawer
-    phase('search');
-    await runSuite(
-      label + ' · 3. Поиск, категории, drawer',
-      [
-        {
-          name: '#menu открывает drawer: .drawer.on и #search видны',
-          fn: async () => {
-            await page.click('#menu');
-            await page.waitForSelector('.drawer.on', { state: 'attached', timeout: 3000 });
-            const info = await page.evaluate(() => {
-              const d = document.querySelector('.drawer');
-              const r = d.getBoundingClientRect();
-              const s = document.querySelector('#search');
-              const sr = s.getBoundingClientRect();
-              const cs = getComputedStyle(s);
-              return { drawerX: r.x, drawerW: r.width, drawerH: r.height, vw: innerWidth, vh: innerHeight, searchVisible: sr.width > 0 && sr.height > 0 && cs.visibility !== 'hidden' };
-            });
-            assert(info.drawerX >= -1 && info.drawerW <= info.vw + 1, 'drawer вне экрана: x=' + info.drawerX + ', w=' + info.drawerW + ', vw=' + info.vw);
-            assert(info.drawerH >= info.vh - 1, 'drawer не на всю высоту');
-            assert(info.searchVisible, '#search не виден');
-            return 'drawer ' + Math.round(info.drawerW) + '×' + Math.round(info.drawerH) + ' (vw=' + info.vw + ', vh=' + info.vh + ')';
-          },
-        },
-        {
-          name: 'скриншот drawer (открытое меню)',
-          soft: true,
-          fn: async () => {
-            await sleep(350);
-            return await takeShot(env, shots.drawer);
-          },
-        },
-        {
-          name: 'поиск по уникальному слову находит нужную заметку (набор с клавиатуры)',
-          fn: async () => {
-            const input = page.locator('#search');
-            await input.click();
-            await input.pressSequentially(S.marker, { delay: 35 });
-            await waitFor(
-              async () => {
-                const titles = await listTitles(page);
-                return titles.length === 1 && titles[0].includes(S.title);
-              },
-              { timeout: 5000, label: 'фильтр по слову' },
-            );
-            const val = await page.inputValue('#search');
-            assert(val === S.marker, '#search.value=«' + val + '» вместо «' + S.marker + '» (потерялись символы?)');
-            const titles = await listTitles(page);
-            assert(!titles.some((t) => t.includes('Добро пожаловать')), 'приветственная заметка не отфильтрована');
-            const drawerOn = await page.locator('.drawer').evaluate((d) => d.classList.contains('on'));
-            assert(drawerOn, 'drawer закрылся во время поиска');
-            return 'найдено: ' + titles.length + '; «' + titles[0].slice(0, 60) + '»; #search.value=«' + val + '»';
-          },
-        },
-        {
-          name: 'скриншот результатов поиска',
-          soft: true,
-          fn: async () => {
-            await sleep(300);
-            return await takeShot(env, shots.search);
-          },
-        },
-        {
-          name: 'негативный поиск: несуществующее слово → «Ничего не найдено»',
-          fn: async () => {
-            await page.locator('#search').fill('nope' + RUN_TAG);
-            await waitFor(
-              async () => {
-                const n = await page.locator('.list .note').count();
-                const emptyH2 = ((await page.locator('.empty h2').textContent().catch(() => '')) || '').replace(/\s+/g, ' ');
-                return n === 0 && emptyH2.includes('Ничего не найдено');
-              },
-              { timeout: 4000, label: 'пустой результат поиска' },
-            );
-            return '0 заметок, .empty h2 = «Ничего не найдено»';
-          },
-        },
-        {
-          name: 'категории: Аудио → пусто, Заметки → снова все; query сбрасывается',
-          fn: async () => {
-            await page.locator('.drawer .kind[data-kind="audio"]').click();
-            await waitFor(
-              async () => {
-                const n = await page.locator('.list .note').count();
-                const empty = ((await page.locator('.empty').textContent().catch(() => '')) || '').replace(/\s+/g, ' ');
-                const on = await page.locator('.drawer .kind[data-kind="audio"]').evaluate((el) => el.classList.contains('on'));
-                return n === 0 && empty.includes('В этой категории пока нет файлов') && on;
-              },
-              { timeout: 4000, label: 'фильтр «Аудио»' },
-            );
-            const searchVal = await page.inputValue('#search');
-            assert(searchVal === '', 'после выбора категории query не сброшен: «' + searchVal + '»');
-            await page.locator('.drawer .kind[data-kind="notes"]').click();
-            await waitFor(async () => (await page.locator('.list .note').count()) === 2, { timeout: 4000, label: 'фильтр «Заметки»' });
-            const titles = await listTitles(page);
-            assert(titles.some((t) => t.includes(S.title)) && titles.some((t) => t.includes('Добро пожаловать')), 'в «Заметках» не обе заметки');
-            return 'Аудио: 0 заметок + empty; Заметки: 2 заметки; #search пуст';
-          },
-        },
-        {
-          name: 'закрытие drawer кнопкой × — меню скрыто, список на месте',
-          fn: async () => {
-            await page.click('#close-drawer');
-            await page.waitForFunction(() => !document.querySelector('.drawer')?.classList.contains('on'), null, { timeout: 3000 });
-            await waitFor(
-              async () => {
-                const w = await page.locator('.drawer').evaluate((el) => {
-                  const r = el.getBoundingClientRect();
-                  return r.x + r.width;
-                });
-                return w <= 1;
-              },
-              { timeout: 3000, label: 'drawer уехал за левый край' },
-            );
-            assert((await page.locator('.list .note').count()) === 2, 'после закрытия drawer список не из 2 заметок');
-            return 'drawer закрыт (#close-drawer), .list .note = 2';
-          },
-        },
-        {
-          name: '«Найти» (#search-open) открывает drawer и ставит фокус в #search',
-          fn: async () => {
-            await page.click('#search-open');
-            await page.waitForSelector('.drawer.on', { state: 'attached', timeout: 3000 });
-            await waitFor(() => page.evaluate(() => document.activeElement && document.activeElement.id === 'search'), { timeout: 2000, label: 'фокус в #search' });
-            return 'drawer.on; document.activeElement.id === "search"';
-          },
-        },
-        {
-          name: 'клик по scrim (вне drawer) закрывает меню',
-          fn: async () => {
-            const vp = page.viewportSize();
-            const x = vp.width - 14;
-            const y = Math.round(vp.height / 2);
-            await page.mouse.click(x, y);
-            await page.waitForFunction(() => !document.querySelector('.drawer')?.classList.contains('on'), null, { timeout: 3000 });
-            return 'клик (' + x + ', ' + y + '); drawer без .on';
-          },
-        },
-        {
-          name: 'нет ошибок консоли/pageerror (search)',
-          fn: async () => {
-            const e = net.errorsIn(['search']);
-            assertNoErrors(e, 'search');
-            net.phase = 'idle';
-            return 'console=0, pageerror=0';
-          },
-        },
-      ],
-      env,
-    );
-
-    // =========================================================== 4. Service worker и офлайн
-    phase('sw');
-    await runSuite(
-      label + ' · 4. Service worker и офлайн',
-      [
-        {
-          name: 'SW зарегистрирован, активен и контролирует страницу',
-          fn: async () => {
-            const ready = await waitServiceWorkerReady(page, 10000);
-            assert(ready.supported, 'ServiceWorker API недоступен');
-            assert(!ready.timeout, 'navigator.serviceWorker.ready не разрешился за 10 с');
-            assert(ready.active === 'activated', 'SW.active.state=' + ready.active);
-            await waitFor(() => page.evaluate(() => !!navigator.serviceWorker.controller), { timeout: 6000, label: 'navigator.serviceWorker.controller' });
-            return 'active=' + ready.active + ', script=' + shortUrl(ready.scriptURL) + ', scope=' + shortUrl(ready.scope) + ', controller=true';
-          },
-        },
-        {
-          name: 'online reload (прогрев): страница под SW, хешированные JS/CSS попали в Cache API',
-          fn: async () => {
-            const warmRec = await reloadAndWaitForList(env, 'warm-reload');
-            S.warmRec = warmRec;
-            assert(await page.evaluate(() => !!navigator.serviceWorker.controller), 'после reload нет controller');
-            const inv = await waitFor(
-              async () => {
-                const i = await cacheInventory(page);
-                return i.missing.length === 0 ? i : null;
-              },
-              { timeout: 5000, label: 'JS/CSS в Cache API после прогрева' },
-            );
-            S.cacheNames = inv.cacheNames;
-            return 'reload→список ' + fmtMs(warmRec.wallMs) + ' мс; кэши: ' + inv.cacheNames.join(', ') + '; требуемых JS/CSS в кэше: ' + inv.required.length;
-          },
-        },
-        {
-          name: 'setOffline(true) + reload: приложение поднимается из кэша (запросов к серверу нет)',
-          soft: true,
-          fn: async () => {
-            phase('offline');
-            await net.flush();
-            await context.setOffline(true);
-            let rec;
-            try {
-              rec = await reloadAndWaitForList(env, 'offline');
-            } catch (e) {
-              S.offlineRec = null;
-              throw new Error('офлайн-reload не поднял приложение: ' + errorText(e));
-            }
-            S.offlineRec = rec;
-            const titles = await listTitles(page);
-            assert(titles.length >= 2, 'офлайн показано заметок: ' + titles.length + ', ожидалось ≥2');
-            assert(titles.some((t) => t.includes(S.title)), 'офлайн нет созданной заметки в списке');
-            const srv = server.log.filter((l) => l.phase === label + ':offline');
-            assert(srv.length === 0, 'во время offline-reload были запросы к серверу: ' + srv.map((x) => x.url).join(', '));
-            const resp = net.responses.filter((r) => r.phase === 'offline');
-            const doc = resp.find((r) => r.resourceType === 'document');
-            const js = resp.filter((r) => r.resourceType === 'script');
-            const css = resp.filter((r) => r.resourceType === 'stylesheet');
-            return (
-              'reload→список ' + fmtMs(rec.wallMs) + ' мс (Node), in-page noteAt ' + fmtMs(rec.inpage && rec.inpage.noteAt) + ' мс; fromSW: document=' + (doc ? doc.fromSW : 'нет ответа') + ', script=[' + js.map((r) => r.fromSW).join(',') + '], stylesheet=[' + css.map((r) => r.fromSW).join(',') + ']; запросов к серверу: 0'
-            );
-          },
-        },
-        {
-          name: 'офлайн: наша заметка открывается, текст читается (редактор или .reader)',
-          soft: true,
-          fn: async () => {
-            assert(S.offlineRec, 'офлайн-загрузка не удалась — читать нечего');
-            await openNote(page, S.title);
-            const info = await readOpenedNote(page);
-            if (info.mode === 'editor') {
-              assert(info.title === S.title, '#title офлайн не совпадает');
-              assert((info.text || '').replace(/\r\n/g, '\n') === S.body, 'текст #body офлайн не совпадает');
-            } else {
-              const text = (info.text || '').replace(/\s+/g, ' ');
-              assert(text.includes(S.marker), 'офлайн в режиме «' + info.mode + '» нет слова «' + S.marker + '»');
-              assert(text.includes(S.title), 'офлайн нет названия заметки');
-            }
-            S.offlineMode = info.mode;
-            await ensureList(page);
-            return 'режим: ' + modeLabel(info.mode) + '; текст с «' + S.marker + '» на месте; вернулись к списку';
-          },
-        },
-        {
-          name: 'setOffline(false): сеть вернулась',
-          fn: async () => {
-            await context.setOffline(false);
-            const ok = await waitFor(
-              async () => {
-                try {
-                  return await page.evaluate(async () => {
-                    try {
-                      const r = await fetch('./manifest.webmanifest?online_probe=' + Date.now(), { cache: 'no-store' });
-                      return r.ok;
-                    } catch {
-                      return false;
-                    }
-                  });
-                } catch {
-                  return false;
-                }
-              },
-              { timeout: 6000, label: 'сеть после offline' },
-            );
-            assert(ok, 'после setOffline(false) сеть недоступна');
-            net.phase = 'idle';
-            server.setPhase('idle');
-            return 'online; probe fetch → ok';
-          },
-        },
-        {
-          name: 'ошибок консоли/pageerror нет (SW/прогрев/offline)',
-          soft: true,
-          fn: async () => {
-            const e = net.errorsIn(['sw', 'warm-reload', 'offline']);
-            assertNoErrors(e, 'sw/warm-reload/offline');
-            return 'console=0, pageerror=0';
-          },
-        },
-      ],
-      env,
-    );
-
-    // =========================================================== 5. Удаление
-    phase('delete');
-    await runSuite(
-      label + ' · 5. Удаление',
-      [
-        {
-          name: 'заметка открывается; #delete доступен (в режиме чтения — через кнопку редактирования)',
-          fn: async () => {
-            await openNote(page, S.title);
-            let delVisible = await page.locator('#delete').isVisible().catch(() => false);
-            if (!delVisible) {
-              const how = await ensureEditor(page);
-              S.editSwitchForDelete = how;
-              delVisible = await page.locator('#delete').isVisible().catch(() => false);
-            }
-            assert(delVisible, '#delete не виден ни в карточке заметки, ни после перехода в редактор (ensureEditor=' + S.editSwitchForDelete + ')');
-            return '#delete виден; режим: ' + modeLabel(await currentMode(page)) + (S.editSwitchForDelete ? '; ensureEditor=' + S.editSwitchForDelete : '');
-          },
-        },
-        {
-          name: 'отмена в confirm не удаляет заметку (остаёмся в заметке, IndexedDB без изменений)',
-          fn: async () => {
-            let dialog = null;
-            page.once('dialog', async (d) => {
-              dialog = { type: d.type(), message: d.message() };
-              await d.dismiss();
-            });
-            await page.click('#delete');
-            await waitFor(() => Promise.resolve(dialog !== null), { timeout: 3000, label: 'диалог confirm' });
-            assert(dialog.type === 'confirm', 'диалог не confirm: ' + dialog.type);
-            await sleep(200);
-            assert(await page.locator('#back').isVisible(), 'после отмены confirm ушли из заметки');
-            const snap = await readSnapshot(page);
-            assert((snap.notes || []).some((n) => n.title === S.title), 'после отмены confirm заметка исчезла из IndexedDB');
-            return 'confirm: «' + dialog.message + '»; отмена → заметка на месте (в IndexedDB ' + (snap.notes || []).length + ' заметки)';
-          },
-        },
-        {
-          name: 'принятие confirm удаляет заметку: пропала из списка и из IndexedDB',
-          fn: async () => {
-            page.once('dialog', (d) => d.accept());
-            await page.click('#delete');
-            await page.waitForSelector('.list', { state: 'visible', timeout: 5000 });
-            await waitFor(
-              async () => {
-                const titles = await listTitles(page);
-                return titles.length === 1 && !titles.some((t) => t.includes(S.title)) && titles.some((t) => t.includes('Добро пожаловать'));
-              },
-              { timeout: 4000, label: 'список без удалённой заметки' },
-            );
-            const snap = await waitFor(
-              async () => {
-                const s = await readSnapshot(page);
-                return !(s.notes || []).some((n) => n.title === S.title) ? s : null;
-              },
-              { timeout: 3000, label: 'IndexedDB без удалённой заметки' },
-            );
-            assert((snap.notes || []).length === 1, 'в IndexedDB осталось ' + (snap.notes || []).length + ' заметок, ожидалась 1 (приветственная)');
-            return 'в списке 1 заметка (приветственная); в IndexedDB 1 заметка; «' + S.title + '» удалена';
-          },
-        },
-        {
-          name: 'reload после удаления: удалённая заметка не возвращается',
-          fn: async () => {
-            const rec = await reloadAndWaitForList(env, 'reload-after-delete');
-            const titles = await listTitles(page);
-            assert(!titles.some((t) => t.includes(S.title)), 'удалённая заметка вернулась после reload');
-            assert(titles.some((t) => t.includes('Добро пожаловать')), 'приветственная заметка пропала');
-            return 'reload→список ' + fmtMs(rec.wallMs) + ' мс; в списке: ' + titles.length + ' (приветственная), удалённой нет';
-          },
-        },
-        {
-          name: 'ошибок консоли/pageerror нет (delete/reload)',
-          fn: async () => {
-            const e = net.errorsIn(['delete', 'reload-after-delete']);
-            assertNoErrors(e, 'delete/reload-after-delete');
-            net.phase = 'idle';
-            return 'console=0, pageerror=0';
-          },
-        },
-        {
-          name: 'итог: за весь основной сценарий — 0 console errors и 0 pageerror',
-          fn: async () => {
-            const e = { console: net.consoleErrors, page: net.pageErrors, failed: net.failed };
-            assertNoErrors(e, 'весь сценарий');
-            return 'console=' + net.consoleErrors.length + ', pageerror=' + net.pageErrors.length + ', requestfailed=' + net.failed.length + (net.failed.length ? ' (' + net.failed.slice(0, 3).map((f) => shortUrl(f.url) + ' ' + f.failure).join('; ') + ')' : '');
-          },
-        },
-      ],
-      env,
-    );
-  } finally {
-    try {
-      await context.setOffline(false);
-    } catch {
-      /* ignore */
-    }
-    await context.close().catch(() => {});
-    currentEnv = null;
-  }
-
-  return { env, S, net };
+  await step('скриншот desktop-read.png', () => shot(page, 'desktop-read'));
 }
 
-// ----------------------------------------------------------------------------- edge: холодный SW без прогрева
-async function runEdgeColdOffline(browser, server, outDir) {
-  const label = 'edge-sw-cold';
-  const vp = VIEWPORTS.mobile;
-  const context = await browser.newContext({ viewport: vp, isMobile: true, hasTouch: true, locale: 'ru-RU', colorScheme: 'dark', deviceScaleFactor: 2 });
-  const page = await context.newPage();
-  await installMetrics(context);
-  const net = attachNet(page);
-  const env = { label, view: 'mobile', page, context, net, server, screensDir: path.join(outDir, 'screens'), measurements: [] };
-  const phase = (p) => {
-    net.phase = p;
-    server.setPhase(label + ':' + p);
-  };
-  try {
-    phase('load');
-    await runSuite(
-      'edge · SW: установка без онлайн-прогрева (требование SPEC)',
-      [
-        {
-          name: 'первая загрузка; SW активен и контролирует страницу БЕЗ reload',
-          fn: async () => {
-            await page.goto(server.url, { waitUntil: 'domcontentloaded', timeout: 25000 });
-            await page.waitForSelector('.list .note', { state: 'visible', timeout: 10000 });
-            const ready = await waitServiceWorkerReady(page, 10000);
-            assert(ready.supported && !ready.timeout, 'SW не готов: ' + JSON.stringify(ready));
-            assert(ready.active === 'activated', 'SW.active.state=' + ready.active);
-            await waitFor(() => page.evaluate(() => !!navigator.serviceWorker.controller), { timeout: 6000, label: 'controller' });
-            return 'SW active, script=' + shortUrl(ready.scriptURL) + ', controller=true; reload после установки НЕ делали';
-          },
-        },
-        {
-          name: 'SPEC: сразу после установки SW хешированные JS/CSS уже лежат в precache',
-          soft: true,
-          fn: async () => {
-            const inv = await cacheInventory(page);
-            assert(inv.cacheNames.length > 0, 'Cache Storage пуст');
-            assert(inv.missing.length === 0, 'в кэше [' + inv.cacheNames.join(', ') + '] нет: ' + inv.missing.map(shortUrl).join(', ') + '; всего URL в кэше: ' + inv.cached.length);
-            return 'кэши: ' + inv.cacheNames.join(', ') + '; требуемых JS/CSS в кэше: ' + inv.required.length;
-          },
-        },
-        {
-          name: 'SPEC: setOffline(true)+reload сразу после установки SW поднимает приложение (без онлайн-прогрева)',
-          soft: true,
-          fn: async () => {
-            phase('offline-cold');
-            const errFrom = net.consoleErrors.length;
-            await context.setOffline(true);
-            let failure = null;
-            try {
-              const t0 = performance.now();
-              await page.reload({ waitUntil: 'domcontentloaded', timeout: 12000 });
-              await page.waitForSelector('.list .note', { state: 'visible', timeout: 5000 });
-              const wallMs = Math.round((performance.now() - t0) * 10) / 10;
-              return 'офлайн-страница поднялась за ' + wallMs + ' мс';
-            } catch (e) {
-              failure = errorText(e);
-            }
-            await page.screenshot({ path: path.join(env.screensDir, 'fail-edge-sw-cold-offline.png'), timeout: 4000 }).catch(() => {});
-            const errs = net.consoleErrors.slice(errFrom).map((x) => String(x.text).slice(0, 140));
-            const pageErrs = net.pageErrors.map((x) => String(x.text).slice(0, 140));
-            const state = await page
-              .evaluate(() => ({ appHtmlLen: (document.querySelector('#app')?.innerHTML || '').length, notes: document.querySelectorAll('.note').length, title: document.title }))
-              .catch(() => null);
-            throw new Error(
-              'офлайн-reload после установки SW не поднял приложение: ' + failure + '; console errors: ' + (errs.slice(0, 3).join(' | ') || 'нет') + '; pageerrors: ' + (pageErrs.slice(0, 2).join(' | ') || 'нет') + '; #app innerHTML length=' + (state ? state.appHtmlLen : '?') + ', .note=' + (state ? state.notes : '?'),
-            );
-          },
-        },
-        {
-          name: 'контроль: после возврата online и одного прогрева офлайн-reload работает',
-          soft: true,
-          fn: async () => {
-            await context.setOffline(false);
-            phase('warm');
-            await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 }).catch(() => {});
-            await page.waitForSelector('.list .note', { state: 'visible', timeout: 8000 });
-            const inv = await waitFor(
-              async () => {
-                const i = await cacheInventory(page);
-                return i.missing.length === 0 ? i : null;
-              },
-              { timeout: 5000, label: 'JS/CSS в кэше после прогрева' },
-            );
-            phase('offline-warm');
-            await context.setOffline(true);
-            try {
-              const t0 = performance.now();
-              await page.reload({ waitUntil: 'domcontentloaded', timeout: 12000 });
-              await page.waitForSelector('.list .note', { state: 'visible', timeout: 5000 });
-              const wallMs = Math.round((performance.now() - t0) * 10) / 10;
-              assert(await page.evaluate(() => !!navigator.serviceWorker.controller), 'нет controller');
-              return 'после 1 онлайн-reload: JS/CSS в кэше (' + inv.required.length + '); офлайн-reload → список за ' + wallMs + ' мс';
-            } finally {
-              await context.setOffline(false);
-            }
-          },
-        },
-      ],
-      env,
-    );
-  } finally {
-    try {
-      await context.setOffline(false);
-    } catch {
-      /* ignore */
-    }
-    await context.close().catch(() => {});
-  }
-  return { env, net };
-}
+async function desktopFlow({ page }) {
+  const title = 'desk-' + RUN;
+  const body = `# ${title}\n\nDesktop flow ${RUN}.`;
+  if (!await step('desktop: #new → ввод → «Сохранено» → online reload читает заметку', async () => {
+    await go(page);
+    await createViaUI(page, title, body);
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    eq(await text(page, '#app .reader h1'), title, 'h1 после reload');
+    return title;
+  })) return;
 
-// ----------------------------------------------------------------------------- edge: две заметки в одну минуту
-async function runEdgeTwoNotes(browser, server, outDir) {
-  const label = 'edge-two-notes';
-  const vp = VIEWPORTS.mobile;
-  const context = await browser.newContext({ viewport: vp, isMobile: true, hasTouch: true, locale: 'ru-RU', colorScheme: 'dark', deviceScaleFactor: 2 });
-  const page = await context.newPage();
-  await installMetrics(context);
-  const net = attachNet(page);
-  const env = { label, view: 'mobile', page, context, net, server, screensDir: path.join(outDir, 'screens'), measurements: [] };
-  const phase = (p) => {
-    net.phase = p;
-    server.setPhase(label + ':' + p);
-  };
-  const titleA = 'QA A ' + RUN_TAG + 'a';
-  const titleB = 'QA B ' + RUN_TAG + 'b';
-  try {
-    phase('load');
-    await page.goto(server.url, { waitUntil: 'domcontentloaded', timeout: 25000 });
-    await page.waitForSelector('.list .note', { state: 'visible', timeout: 10000 });
-    await runSuite(
-      'edge · Две заметки в одну минуту (путь новой заметки = «Заметка ДД.ММ, ЧЧ:ММ.md»)',
-      [
-        {
-          name: 'подготовка: первая заметка A создана и сохранена, вернулись к списку (всё в одну минуту)',
-          fn: async () => {
-            const left = 60 - new Date().getSeconds();
-            if (left < 12) await sleep((left + 1) * 1000);
-            phase('create-a');
-            await page.click('#new');
-            await page.waitForSelector('#body', { state: 'visible', timeout: 5000 });
-            await page.fill('#title', titleA);
-            await page.fill('#body', 'Первая заметка');
-            await waitFor(
-              async () => {
-                const s = await readSnapshot(page);
-                return (s.notes || []).some((n) => n.title === titleA && n.body === 'Первая заметка');
-              },
-              { timeout: 6000, label: 'A в IndexedDB' },
-            );
-            await page.click('#back');
-            await page.waitForSelector('.list .note', { state: 'visible', timeout: 5000 });
-            return 'заметка A сохранена; до конца минуты ' + (60 - new Date().getSeconds()) + ' с';
-          },
-        },
-        {
-          name: 'повторный #new в ту же минуту: открывается редактор новой заметки B (или пользователю показана ошибка)',
-          soft: true,
-          fn: async () => {
-            phase('create-b');
-            const minutePath = 'Заметка ' + new Date().toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + '.md';
-            await page.click('#new');
-            const opened = await page
-              .waitForSelector('#body', { state: 'visible', timeout: 2500 })
-              .then(() => true)
-              .catch(() => false);
-            if (opened) {
-              const v = await page.inputValue('#title');
-              await page.fill('#title', titleB);
-              await page.fill('#body', 'Вторая заметка');
-              await waitFor(
-                async () => {
-                  const s = await readSnapshot(page);
-                  return (s.notes || []).some((n) => n.title === titleB);
-                },
-                { timeout: 6000, label: 'B в IndexedDB' },
-              );
-              return 'вторая заметка открылась в редакторе и сохранилась (title по умолчанию «' + v + '»)';
-            }
-            const feedback = await page.evaluate(() => {
-              const text = (document.body.innerText || '').replace(/\s+/g, ' ');
-              const alert = document.querySelector('[role="alert"], .error, .toast, .notice');
-              return { alert: alert ? alert.textContent.trim().slice(0, 140) : null, hasErrorWord: /уже есть|ошибк|не удалось/i.test(text) };
-            });
-            const snap = await readSnapshot(page);
-            throw new Error(
-              'после #new редактор не открылся (остались на списке), сообщения об ошибке нет (role=alert: ' + (feedback.alert || 'нет') + ', текст с «ошибк»: ' + feedback.hasErrorWord + '); заметок в IndexedDB: ' + (snap.notes || []).length + '; путь новой заметки «' + minutePath + '» уже занят заметкой A',
-            );
-          },
-        },
-      ],
-      env,
-    );
-  } finally {
-    await context.close().catch(() => {});
-  }
-  return { env, net };
-}
+  if (!await step('desktop: #more-scrim закрывает «Ещё»; #more → #mode открывает редактор', async () => {
+    await page.locator('#more').click();
+    await page.locator('#more-menu').waitFor({ state: 'visible' });
+    const box = await page.locator('#more-scrim').boundingBox();
+    assert(box, 'нет boundingBox #more-scrim');
+    await page.locator('#more-scrim').click({ position: { x: 40, y: Math.round(box.height / 2) } });
+    await page.locator('#more-menu').waitFor({ state: 'hidden' });
+    await page.locator('#more').click();
+    await page.locator('#mode').waitFor({ state: 'visible' });
+    await page.locator('#mode').click();
+    await page.locator('#title').waitFor({ state: 'visible' });
+    eq(await page.locator('#body').count(), 1, '#body в редакторе');
+    return '#more-scrim → закрыто; #mode → редактор';
+  })) return;
 
-// ----------------------------------------------------------------------------- edge: удаление последней заметки
-async function runEdgeLastNote(browser, server, outDir) {
-  const label = 'edge-last-note';
-  const vp = VIEWPORTS.mobile;
-  const context = await browser.newContext({ viewport: vp, isMobile: true, hasTouch: true, locale: 'ru-RU', colorScheme: 'dark', deviceScaleFactor: 2 });
-  const page = await context.newPage();
-  await installMetrics(context);
-  const net = attachNet(page);
-  const env = { label, view: 'mobile', page, context, net, server, screensDir: path.join(outDir, 'screens'), measurements: [] };
-  const phase = (p) => {
-    net.phase = p;
-    server.setPhase(label + ':' + p);
-  };
-  try {
-    phase('load');
-    await page.goto(server.url, { waitUntil: 'domcontentloaded', timeout: 25000 });
-    await page.waitForSelector('.list .note', { state: 'visible', timeout: 10000 });
-    await runSuite(
-      'edge · Удаление последней (приветственной) заметки',
-      [
-        {
-          name: 'подготовка: единственная заметка удалена; список и IndexedDB пусты',
-          fn: async () => {
-            const titles0 = await listTitles(page);
-            assert(titles0.length === 1 && titles0[0].includes('Добро пожаловать'), 'ожидалась одна приветственная заметка, а в списке: ' + titles0.length);
-            await openNote(page, 'Добро пожаловать');
-            let del = await page.locator('#delete').isVisible().catch(() => false);
-            if (!del) {
-              await ensureEditor(page);
-              del = await page.locator('#delete').isVisible().catch(() => false);
-            }
-            assert(del, '#delete не виден');
-            page.once('dialog', (d) => d.accept());
-            await page.click('#delete');
-            await waitFor(async () => (await page.locator('.list .note').count()) === 0, { timeout: 5000, label: 'пустой список после удаления' });
-            const snap = await readSnapshot(page);
-            assert((snap.notes || []).length === 0, 'в IndexedDB осталось ' + (snap.notes || []).length + ' заметок');
-            const emptyText = ((await page.locator('.empty').textContent().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
-            return 'список пуст (.empty: «' + emptyText.slice(0, 90) + '»), IndexedDB: 0 заметок';
-          },
-        },
-        {
-          name: 'после reload список остаётся пустым (удалённая последняя заметка не возвращается)',
-          soft: true,
-          fn: async () => {
-            phase('reload');
-            await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
-            await page.waitForSelector('#app > *', { state: 'visible', timeout: 8000 });
-            await sleep(700);
-            const titles = await listTitles(page);
-            assert(titles.length === 0, 'после reload снова ' + titles.length + ' заметк(и): «' + titles.map((t) => t.slice(0, 60)).join(' / ') + '» — приветственная пересоздана, хотя пользователь её удалил');
-            return 'список пуст';
-          },
-        },
-      ],
-      env,
-    );
-  } finally {
-    await context.close().catch(() => {});
-  }
-  return { env, net };
-}
-
-// ----------------------------------------------------------------------------- отчёт
-function mdCell(s) {
-  return String(s === null || s === undefined ? '' : s)
-    .replace(/\|/g, '\\|')
-    .replace(/\r?\n/g, ' ')
-    .slice(0, 700);
-}
-
-function renderReport(ctx) {
-  const { opts, startedAt, finishedAt, baseUrl, chromeVersion, pwVersion, nodeVersion, buildBefore, buildAfter, buildChanged, sources, results: res, measurements, errorReports, screenshots, knownIssues } = ctx;
-  const passN = res.filter((r) => r.status === 'PASS').length;
-  const failN = res.filter((r) => r.status === 'FAIL').length;
-  const skipN = res.filter((r) => r.status === 'SKIP').length;
-  const L = [];
-  const push = (...a) => L.push(...a);
-
-  push('# Lava Own PWA — отчёт e2e smoke', '');
-  push('- Прогон: ' + startedAt.toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }) + ' → ' + finishedAt.toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }) + ' (MSK)');
-  push('- Команда: `node tests/own-pwa/smoke.mjs`');
-  push('- Сервер: ' + baseUrl + ' (статика из ' + opts.dist + ', Cache-Control: no-store)');
-  push('- Chrome ' + chromeVersion + ', playwright-core ' + pwVersion + ', Node ' + nodeVersion + ', headless=' + (!opts.headed));
-  push('- Вьюпорты: 390×844 (isMobile, DPR 2) и 1440×900 (DPR 1)' + (opts.noDesktop ? ' — desktop пропущен флагом' : '') + (opts.noEdges ? '; edge-проверки пропущены флагом' : ''));
-  push('- RUN_TAG: `' + RUN_TAG + '`', '');
-
-  push('## Итог', '');
-  push('| PASS | FAIL | SKIP | Всего | Exit code |', '|---|---|---|---|---|');
-  push('| ' + passN + ' | ' + failN + ' | ' + skipN + ' | ' + res.length + ' | ' + (failN > 0 ? 1 : 0) + ' |', '');
-
-  push('## Сборка `own-pwa-dist` (снимок на старте)', '');
-  push('| Файл | Байт | Gzip | SHA-256 (12) |', '|---|---|---|---|');
-  for (const f of buildBefore) {
-    const gz = f.gzipBytes === null || f.gzipBytes === undefined ? '—' : f.gzipBytes + ' (' + fmtKb(f.gzipBytes) + ')';
-    push('| ' + f.rel + ' | ' + f.bytes + ' | ' + gz + ' | ' + f.sha256.slice(0, 12) + ' |');
-  }
-  push('');
-  if (buildChanged) {
-    push('> ⚠ **Папка сборки изменилась во время прогона.** Снимок на старте отличается от снимка после прогона; результаты относятся к сборке на старте.', '');
-    push('| Файл | Было байт | Стало байт | SHA-256 (12) после |', '|---|---|---|---|');
-    for (const f of buildAfter) push('| ' + f.rel + ' | ' + ((buildBefore.find((b) => b.rel === f.rel) || {}).bytes ?? '—') + ' | ' + f.bytes + ' | ' + f.sha256.slice(0, 12) + ' |');
-    push('');
-  } else {
-    push('Сборка во время прогона не менялась (хеши до/после совпали).', '');
-  }
-  push('<details><summary>Снимок исходников для сверки (не анализируется тестом)</summary>', '');
-  for (const s of sources) push('- `' + s.rel + '` — ' + s.bytes + ' Б, sha256 ' + s.sha256.slice(0, 12));
-  push('', '</details>', '');
-
-  push('## Проверки', '');
-  push('| # | Статус | Проверка | Детали |', '|---|---|---|---|');
-  res.forEach((r, i) => push('| ' + (i + 1) + ' | ' + r.status + ' | ' + mdCell(r.name) + ' | ' + mdCell(r.detail) + ' |'));
-  push('');
-
-  push('## Метрики', '');
-  push('wall — Node: от начала reload/goto до видимой `.list .note`; in-page — performance.now() от навигации. JS/CSS/HTML — decoded body length ответов страницы (Playwright response.body()); для SW-ответов может быть недоступен — тогда 0/«—».', '');
-  push('| Сценарий | Вьюпорт | wall, мс | DCL, мс | список, мс | заметка, мс | FCP, мс | JS, Б | CSS, Б | HTML, Б | console/page/failed |', '|---|---|---|---|---|---|---|---|---|---|---|');
-  for (const m of measurements) {
-    const ip = m.inpage || {};
-    push(
-      '| ' + m.label + ':' + m.phase + ' | ' + m.view + ' | ' + fmtMs(m.wallMs) + ' | ' + fmtMs(ip.domContentLoadedEventEnd) + ' | ' + fmtMs(ip.listAt) + ' | ' + fmtMs(ip.noteAt) + ' | ' + fmtMs(ip.fcp) + ' | ' + m.jsBytes + ' | ' + m.cssBytes + ' | ' + m.htmlBytes + ' | ' + m.errors.console + '/' + m.errors.page + '/' + m.errors.failed + ' |',
-    );
-  }
-  push('');
-
-  push('### Ответы JS/CSS/Document по фазам', '');
-  for (const m of measurements) {
-    if (!m.jsResponses.length && !m.cssResponses.length && !m.documentResponses.length) continue;
-    push('- **' + m.label + ':' + m.phase + '** — JS: ' + (m.jsResponses.map((r) => '`' + r.file.split('/').pop() + '` ' + (r.bytes === null ? '?' : r.bytes) + ' Б' + (r.fromSW ? ' (SW)' : ' (сеть)') + ' HTTP ' + r.status + (r.bodyError ? ' bodyErr: ' + r.bodyError : '')).join('; ') || '—') + '; CSS: ' + (m.cssResponses.map((r) => '`' + r.file.split('/').pop() + '` ' + (r.bytes === null ? '?' : r.bytes) + ' Б' + (r.fromSW ? ' (SW)' : ' (сеть)') + ' HTTP ' + r.status + (r.bodyError ? ' bodyErr: ' + r.bodyError : '')).join('; ') || '—') + '; HTML: ' + (m.documentResponses.map((r) => (r.bytes === null ? '?' : r.bytes) + ' Б' + (r.fromSW ? ' (SW)' : ' (сеть)')).join('; ') || '—'));
-  }
-  push('');
-
-  push('## Ошибки консоли и страницы', '');
-  let anyErr = false;
-  for (const er of errorReports) {
-    const total = er.console.length + er.page.length + er.failed.length;
-    if (!total) continue;
-    anyErr = true;
-    push('- **' + er.label + '**: console=' + er.console.length + ', pageerror=' + er.page.length + ', requestfailed=' + er.failed.length);
-    for (const c of er.console.slice(0, 12)) push('  - console [' + c.phase + ']: ' + mdCell(c.text));
-    for (const p of er.page.slice(0, 12)) push('  - pageerror [' + p.phase + ']: ' + mdCell(p.text));
-    for (const f of er.failed.slice(0, 12)) push('  - requestfailed [' + f.phase + '] ' + shortUrl(f.url) + ' — ' + f.failure);
-  }
-  if (!anyErr) push('Ошибок нет ни в одном контексте.', '');
-  else push('');
-
-  push('## Скриншоты', '');
-  if (screenshots.length) {
-    for (const s of screenshots) push('- `screens/' + s + '`');
-    push('');
-    for (const s of ['01-load-mobile.png', '02-editor-mobile.png', '03-drawer-mobile.png', '04-search-mobile.png', '06-load-desktop.png']) {
-      if (screenshots.includes(s)) push('![ ' + s + ' ](screens/' + s + ')', '');
-    }
-  } else push('Скриншотов нет.', '');
-
-  if (knownIssues && knownIssues.trim()) {
-    push('---', '', knownIssues.trim(), '');
-  }
-
-  push('---', '');
-  push('_Отчёт сгенерирован `tests/own-pwa/smoke.mjs`; машинные данные — в `report.json`._');
-  return L.join('\n') + '\n';
-}
-
-// ----------------------------------------------------------------------------- main
-async function main() {
-  const opts = parseArgs(process.argv.slice(2));
-  if (!fs.existsSync(path.join(opts.dist, 'index.html'))) {
-    console.error('Нет index.html в ' + opts.dist);
-    process.exit(2);
-  }
-  const screensDir = path.join(opts.outDir, 'screens');
-  await fsp.mkdir(screensDir, { recursive: true });
-  if (!opts.keepScreens) {
-    for (const f of await fsp.readdir(screensDir)) {
-      if (/^(\d\d-|fail-|edge-).*\.png$/i.test(f)) await fsp.rm(path.join(screensDir, f), { force: true });
-    }
-  }
-
-  const startedAt = new Date();
-  const buildBefore = snapshotBuild(opts.dist);
-  const sources = snapshotSources();
-
-  const pw = await import(DEFAULTS.playwright);
-  const chromium = pw.chromium;
-  if (!chromium) throw new Error('playwright-core: нет экспорта chromium');
-  const browser = await chromium.launch({ executablePath: DEFAULTS.chrome, headless: !opts.headed });
-  const chromeVersion = await browser.version();
-  let pwVersion = '?';
-  try {
-    pwVersion = JSON.parse(fs.readFileSync(new URL('./package.json', DEFAULTS.playwright), 'utf8')).version;
-  } catch {
-    /* ignore */
-  }
-
-  const server = await createStaticServer(opts.dist);
-  console.log('Lava Own smoke • ' + server.url + ' • dist=' + opts.dist + ' • RUN_TAG=' + RUN_TAG);
-
-  const measurements = [];
-  const errorReports = [];
-  const flows = [];
-  try {
-    const mobile = await runCoreFlow(browser, server, opts.outDir, { label: 'mobile', view: 'mobile', shots: MOBILE_SHOTS });
-    flows.push(mobile);
-    if (!opts.noDesktop) {
-      const desktop = await runCoreFlow(browser, server, opts.outDir, { label: 'desktop', view: 'desktop', shots: DESKTOP_SHOTS });
-      flows.push(desktop);
-    }
-    if (!opts.noEdges) {
-      flows.push(await runEdgeColdOffline(browser, server, opts.outDir));
-      flows.push(await runEdgeTwoNotes(browser, server, opts.outDir));
-      flows.push(await runEdgeLastNote(browser, server, opts.outDir));
-    }
-  } finally {
-    await browser.close().catch(() => {});
-    await server.close();
-  }
-
-  for (const f of flows) {
-    measurements.push(...(f.env.measurements || []));
-    errorReports.push({ label: f.env.label, console: f.net.consoleErrors, page: f.net.pageErrors, failed: f.net.failed });
-  }
-
-  const buildAfter = snapshotBuild(opts.dist);
-  const sig = (arr) => arr.map((f) => f.rel + ':' + f.bytes + ':' + f.sha256).join('|');
-  const buildChanged = sig(buildBefore) !== sig(buildAfter);
-  const finishedAt = new Date();
-
-  let knownIssues = '';
-  try {
-    knownIssues = fs.readFileSync(path.join(opts.outDir, 'known-issues.md'), 'utf8');
-  } catch {
-    /* файла может не быть */
-  }
-
-  const passN = results.filter((r) => r.status === 'PASS').length;
-  const failN = results.filter((r) => r.status === 'FAIL').length;
-  const skipN = results.filter((r) => r.status === 'SKIP').length;
-
-  const reportMd = renderReport({
-    opts,
-    startedAt,
-    finishedAt,
-    baseUrl: server.url,
-    chromeVersion,
-    pwVersion,
-    nodeVersion: process.version,
-    buildBefore,
-    buildAfter,
-    buildChanged,
-    sources,
-    results,
-    measurements,
-    errorReports,
-    screenshots: screenshotsTaken,
-    knownIssues,
+  await step('desktop: #more → #more-search → ввод → 1 результат → чтение', async () => {
+    await page.locator('#more').click();
+    await page.locator('#more-menu').waitFor({ state: 'visible' });
+    await page.locator('#more-search').click();
+    await page.locator('#search-screen').waitFor({ state: 'visible' });
+    await page.locator('#search').pressSequentially(title, { delay: 15, timeout: T.action });
+    eq(await page.locator('#search').inputValue(), title, 'значение #search');
+    await page.waitForFunction(() => document.querySelectorAll('.search-result[data-path]').length === 1, undefined, { timeout: T.action });
+    await page.locator('.search-result[data-path]').click();
+    await page.locator('#search-screen').waitFor({ state: 'hidden' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    eq(await text(page, '#app .reader h1'), title, 'h1 после поиска');
+    return '1 результат → чтение';
   });
-  await fsp.writeFile(path.join(opts.outDir, 'report.md'), reportMd, 'utf8');
-  await fsp.writeFile(
-    path.join(opts.outDir, 'report.json'),
-    JSON.stringify(
-      {
-        meta: {
-          startedAt: startedAt.toISOString(),
-          finishedAt: finishedAt.toISOString(),
-          command: 'node tests/own-pwa/smoke.mjs',
-          url: server.url,
-          dist: opts.dist,
-          chrome: chromeVersion,
-          playwrightCore: pwVersion,
-          node: process.version,
-          headless: !opts.headed,
-          runTag: RUN_TAG,
-          buildChanged,
-        },
-        summary: { pass: passN, fail: failN, skip: skipN, total: results.length, exitCode: failN > 0 ? 1 : 0 },
-        buildBefore,
-        buildAfter,
-        sources,
-        checks: results,
-        measurements,
-        errors: errorReports,
-        screenshots: screenshotsTaken,
-      },
-      null,
-      2,
-    ),
-    'utf8',
-  );
-
-  console.log('');
-  console.log('─── Метрики (кратко) ───');
-  for (const m of measurements) {
-    const ip = m.inpage || {};
-    console.log(
-      [m.label + ':' + m.phase, 'wall=' + fmtMs(m.wallMs) + 'ms', 'inpage noteAt=' + fmtMs(ip.noteAt) + 'ms', 'dcl=' + fmtMs(ip.domContentLoadedEventEnd) + 'ms', 'JS=' + m.jsBytes + 'B', 'CSS=' + m.cssBytes + 'B', 'err=' + (m.errors.console + m.errors.page)].join('  '),
-    );
-  }
-  console.log('');
-  console.log('ИТОГ: PASS ' + passN + ' · FAIL ' + failN + ' · SKIP ' + skipN + ' · всего ' + results.length + ' · exit=' + (failN > 0 ? 1 : 0));
-  console.log('Отчёт: ' + path.join(opts.outDir, 'report.md'));
-  console.log('Скриншоты: ' + screensDir);
-
-  process.exitCode = failN > 0 ? 1 : 0;
 }
 
-main().catch((e) => {
-  console.error('FATAL: ' + (e && e.stack ? e.stack : e));
-  process.exitCode = 1;
-});
+const SCENARIOS = [
+  { id: '01', title: 'Первая загрузка', viewport: MOBILE, fn: firstLoad },
+  { id: '02', title: 'Создание, автосохранение, reload', viewport: MOBILE, fn: createReload },
+  { id: '03', title: 'Ещё: режим, правка, удаление', viewport: MOBILE, fn: moreEditDelete },
+  { id: '04', title: 'Drawer: список, категории, закрытие', viewport: MOBILE, fn: drawerFlow },
+  { id: '05', title: 'Поиск: посимвольный ввод, clear, входы', viewport: MOBILE, fn: searchFlow },
+  { id: '06', title: 'Markdown и wikilink', viewport: MOBILE, fn: markdownFlow },
+  { id: '07', title: 'Service worker и офлайн', viewport: MOBILE, fn: offlineFlow },
+  { id: '08', title: 'Desktop: чтение', viewport: DESKTOP, fn: desktopRead },
+  { id: '09', title: 'Desktop: создание, «Ещё», поиск', viewport: DESKTOP, fn: desktopFlow },
+];
+
+async function runScenario(s) {
+  const label = `${s.id} ${s.title}`;
+  current = s;
+  const started = performance.now();
+  console.log(`\n${label} · ${s.viewport.width}×${s.viewport.height}`);
+  let context = null;
+  let page = null;
+  const errors = { console: [], page: [] };
+  try {
+    const mobile = s.viewport.width < 600;
+    context = await browser.newContext({ viewport: s.viewport, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: 1, locale: 'ru-RU' });
+    page = await context.newPage();
+    page.setDefaultTimeout(T.action);
+    page.setDefaultNavigationTimeout(T.nav);
+    page.on('console', (m) => { if (m.type() === 'error') errors.console.push(m.text()); });
+    page.on('pageerror', (e) => errors.page.push(e.message));
+    await s.fn({ page, context });
+  } catch (e) {
+    push(false, 'исключение сценария', fmtErr(e));
+  } finally {
+    if (page) {
+      await step('console errors=0 / pageerrors=0', async () => {
+        const problems = [];
+        if (errors.console.length) problems.push('console.error: ' + errors.console.join(' | '));
+        if (errors.page.length) problems.push('pageerror: ' + errors.page.join(' | '));
+        assert(problems.length === 0, problems.join(' ; '));
+        return 'console=0, pageerror=0';
+      });
+    }
+    const own = checks.filter((c) => c.scenario === label);
+    const run = {
+      id: s.id, title: s.title, viewport: `${s.viewport.width}×${s.viewport.height}`, ok: own.length > 0 && own.every((c) => c.ok),
+      elapsedMs: Math.round(performance.now() - started), checks: own.length, passedChecks: own.filter((c) => c.ok).length,
+    };
+    if (!run.ok && page) {
+      const file = join(SCREENS, `fail-${s.id}.png`);
+      try {
+        await page.screenshot({ path: file, timeout: T.nav });
+        run.failureScreenshot = rel(file);
+        console.log(`  FAIL снимок падения: ${run.failureScreenshot}`);
+      } catch { /* сценарий уже упал — снимок не обязателен */ }
+    }
+    if (context) await context.close().catch(() => {});
+    scenarioRuns.push(run);
+  }
+}
+
+async function prepareOutput() {
+  await mkdir(SCREENS, { recursive: true });
+  for (const name of await readdir(SCREENS)) if (/\.png$/i.test(name)) await rm(join(SCREENS, name), { force: true });
+  for (const name of await readdir(OUT)) if (/^fail-.*\.png$/i.test(name)) await rm(join(OUT, name), { force: true });
+}
+
+async function runAll() {
+  await prepareOutput();
+  assert(existsSync(join(DIST, 'index.html')), `нет сборки ${DIST} — сначала npm run own:build`);
+  server = await startServer();
+  base = `http://127.0.0.1:${server.address().port}/`;
+  const { chromium } = await import(PW_URL);
+  browser = await chromium.launch({ executablePath: CHROME, headless: true, timeout: T.nav });
+  for (const s of SCENARIOS) {
+    if (Date.now() >= deadline) {
+      current = s;
+      push(false, 'общий лимит времени', `бюджет ${T.budget / 1000} с исчерпан`);
+      scenarioRuns.push({ id: s.id, title: s.title, viewport: `${s.viewport.width}×${s.viewport.height}`, ok: false, elapsedMs: 0, checks: 1, passedChecks: 0 });
+      break;
+    }
+    await runScenario(s);
+  }
+}
+
+function renderMarkdown(r) {
+  const lines = [
+    '# Lava Own v0.3 — e2e smoke', '',
+    `- Запуск: ${r.startedAt}`, `- Длительность: ${(r.durationMs / 1000).toFixed(2)} с`,
+    `- Сборка: ${r.dist}`, `- Итог: PASS ${r.counts.passed} / FAIL ${r.counts.failed}; сценариев PASS ${r.counts.scenariosPassed}/${r.counts.scenarios}`,
+    `- Скриншоты: ${r.screenshots.join(', ') || '—'}`, '',
+  ];
+  for (const s of r.scenarios) {
+    lines.push(`## ${s.id} · ${s.title} — ${s.ok ? 'PASS' : 'FAIL'} (${(s.elapsedMs / 1000).toFixed(2)} с)`, '');
+    for (const c of r.checks.filter((c) => c.scenario === `${s.id} ${s.title}`)) {
+      lines.push(`- ${c.ok ? 'PASS' : 'FAIL'} ${c.step}${c.ok ? (c.detail ? ` — ${c.detail}` : '') : ` — ${c.error}`}`);
+    }
+    if (s.failureScreenshot) lines.push(`- FAIL снимок падения: ${s.failureScreenshot}`);
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+let fatal = null;
+let finished = false;
+const watchdog = setTimeout(async () => {
+  if (finished) return;
+  console.error(`\nFAIL общий лимит ${T.budget / 1000} с превышен — аварийное завершение`);
+  try { await Promise.race([browser ? browser.close().catch(() => {}) : Promise.resolve(), new Promise((r) => setTimeout(r, 1500))]); } catch { /* ignore */ }
+  process.exit(1);
+}, T.budget);
+
+try { await runAll(); }
+catch (e) { fatal = e; push(false, 'фатальная ошибка запуска', fmtErr(e)); console.error(`\nFATAL ${fmtErr(e)}`); }
+finally {
+  if (browser) await browser.close().catch(() => {});
+  if (server) await new Promise((r) => { server.close(r); server.closeAllConnections?.(); });
+  try {
+    const durationMs = Math.round(performance.now() - t0);
+    const passed = checks.filter((c) => c.ok).length;
+    const failed = checks.length - passed;
+    const report = {
+      suite: 'Lava Own v0.3 e2e smoke', startedAt, durationMs, dist: DIST, base, browser: CHROME,
+      counts: { scenarios: scenarioRuns.length, scenariosPassed: scenarioRuns.filter((s) => s.ok).length, checks: checks.length, passed, failed },
+      screenshots: shots.map(rel), scenarios: scenarioRuns, checks,
+    };
+    await writeFile(join(OUT, 'report.json'), JSON.stringify(report, null, 2) + '\n');
+    await writeFile(join(OUT, 'report.md'), renderMarkdown(report));
+  } catch (e) { push(false, 'запись отчёта', fmtErr(e)); console.error(`\nFATAL отчёт: ${fmtErr(e)}`); }
+  finished = true;
+  clearTimeout(watchdog);
+  const failed = checks.filter((c) => !c.ok).length;
+  const passed = checks.length - failed;
+  const scenariosPassed = scenarioRuns.filter((s) => s.ok).length;
+  console.log('\n──────────────');
+  for (const s of scenarioRuns) console.log(`${s.ok ? 'PASS' : 'FAIL'} ${s.id} ${s.title} — ${s.passedChecks}/${s.checks} проверок, ${(s.elapsedMs / 1000).toFixed(2)} с`);
+  console.log(`ИТОГО: PASS ${passed} / FAIL ${failed} · сценариев PASS ${scenariosPassed}/${scenarioRuns.length} · ${((performance.now() - t0) / 1000).toFixed(2)} с`);
+  console.log(`Отчёт: ${join(OUT, 'report.md')}`);
+  if (shots.length) console.log(`Скриншоты: ${shots.map((f) => rel(f)).join(', ')}`);
+}
+process.exitCode = fatal || checks.some((c) => !c.ok) ? 1 : 0;
