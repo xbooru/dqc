@@ -38,7 +38,6 @@ describe('LavaCore.createFolder', () => {
 
     await core.createFolder('Проекты/Лава/Ядро');
     expect(core.allFolders()).toEqual(['Проекты', 'Проекты/Лава', 'Проекты/Лава/Ядро']);
-    expect(core.folders()).toEqual(['Проекты', 'Проекты/Лава', 'Проекты/Лава/Ядро']);
     expect(core.list()).toEqual([]);
     expect(saveSpy).toHaveBeenCalledTimes(1);
     expect(events).toEqual([{ type: 'folders' }]);

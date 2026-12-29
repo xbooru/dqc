@@ -1,9 +1,9 @@
 {
-  "suite": "Lava Own v0.5.1 e2e smoke",
-  "startedAt": "2026-12-29T10:27:35.854Z",
-  "durationMs": 31094,
+  "suite": "Lava Own v0.5.2 e2e smoke",
+  "startedAt": "2026-12-29T10:45:20.649Z",
+  "durationMs": 30255,
   "dist": "C:\\Users\\Chuwi\\Downloads\\dqc\\lava-own\\own-pwa-dist",
-  "base": "http://127.0.0.1:63287/",
+  "base": "http://127.0.0.1:60743/",
   "browser": "C:/Program Files/Google/Chrome/Application/chrome.exe",
   "counts": {
     "scenarios": 18,
@@ -32,7 +32,7 @@
       "title": "Первая загрузка",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1197,
+      "elapsedMs": 1279,
       "checks": 8,
       "passedChecks": 8
     },
@@ -41,7 +41,7 @@
       "title": "Создание, автосохранение, reload",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1424,
+      "elapsedMs": 1457,
       "checks": 5,
       "passedChecks": 5
     },
@@ -50,7 +50,7 @@
       "title": "Ещё: режим, правка, удаление",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 2790,
+      "elapsedMs": 2608,
       "checks": 9,
       "passedChecks": 9
     },
@@ -59,7 +59,7 @@
       "title": "Drawer: список, категории, закрытие",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1745,
+      "elapsedMs": 1803,
       "checks": 9,
       "passedChecks": 9
     },
@@ -68,7 +68,7 @@
       "title": "Поиск: посимвольный ввод, clear, входы",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1893,
+      "elapsedMs": 1972,
       "checks": 8,
       "passedChecks": 8
     },
@@ -77,7 +77,7 @@
       "title": "Markdown и wikilink",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1529,
+      "elapsedMs": 1468,
       "checks": 4,
       "passedChecks": 4
     },
@@ -86,7 +86,7 @@
       "title": "Service worker и офлайн",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1108,
+      "elapsedMs": 998,
       "checks": 4,
       "passedChecks": 4
     },
@@ -95,7 +95,7 @@
       "title": "Desktop: чтение",
       "viewport": "1440×900",
       "ok": true,
-      "elapsedMs": 474,
+      "elapsedMs": 391,
       "checks": 4,
       "passedChecks": 4
     },
@@ -104,7 +104,7 @@
       "title": "Desktop: создание, «Ещё», поиск",
       "viewport": "1440×900",
       "ok": true,
-      "elapsedMs": 1654,
+      "elapsedMs": 1621,
       "checks": 4,
       "passedChecks": 4
     },
@@ -113,7 +113,7 @@
       "title": "Дерево: папки, вложенность, создание, reload",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 2945,
+      "elapsedMs": 2745,
       "checks": 12,
       "passedChecks": 12
     },
@@ -122,7 +122,7 @@
       "title": "Корень: меню drawer, новые заметки и коллизии",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1393,
+      "elapsedMs": 1246,
       "checks": 3,
       "passedChecks": 3
     },
@@ -131,7 +131,7 @@
       "title": "Заметка: переименовать и переместить",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1527,
+      "elapsedMs": 1315,
       "checks": 5,
       "passedChecks": 5
     },
@@ -140,7 +140,7 @@
       "title": "Папка: переименовать и переместить",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1623,
+      "elapsedMs": 1418,
       "checks": 5,
       "passedChecks": 5
     },
@@ -149,7 +149,7 @@
       "title": "Удаление папок: пустая и непустая",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 2198,
+      "elapsedMs": 2082,
       "checks": 5,
       "passedChecks": 5
     },
@@ -158,7 +158,7 @@
       "title": "Удаление папки с последней заметкой → пусто",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1288,
+      "elapsedMs": 1329,
       "checks": 5,
       "passedChecks": 5
     },
@@ -167,7 +167,7 @@
       "title": "FAB «+»: плашки Заметка/Фото/Видео/Файл",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1350,
+      "elapsedMs": 1422,
       "checks": 6,
       "passedChecks": 6
     },
@@ -176,7 +176,7 @@
       "title": "Вложения: v1→v2, видео из чтения, reload, повтор, Видео",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1944,
+      "elapsedMs": 2251,
       "checks": 7,
       "passedChecks": 7
     },
@@ -185,7 +185,7 @@
       "title": "Вложения в редакторе: #attach фото, Файл, повтор, reload",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1666,
+      "elapsedMs": 1495,
       "checks": 7,
       "passedChecks": 7
     }
@@ -247,9 +247,9 @@
     },
     {
       "scenario": "02 Создание, автосохранение, reload",
-      "step": "ввод уникальных title/body (zephyr8kb8ry) → статус «Сохранено» (IndexedDB)",
+      "step": "ввод уникальных title/body (zephyr8ky2dl) → статус «Сохранено» (IndexedDB)",
       "ok": true,
-      "detail": "«Сохранено локально» · zephyr8kb8ry"
+      "detail": "«Сохранено локально» · zephyr8ky2dl"
     },
     {
       "scenario": "02 Создание, автосохранение, reload",
@@ -273,7 +273,7 @@
       "scenario": "03 Ещё: режим, правка, удаление",
       "step": "подготовка: welcome + две новые заметки через UI; перейти в чтение B",
       "ok": true,
-      "detail": "alf-8kb8ry, bet-8kb8ry"
+      "detail": "alf-8ky2dl, bet-8ky2dl"
     },
     {
       "scenario": "03 Ещё: режим, правка, удаление",
@@ -333,7 +333,7 @@
       "scenario": "04 Drawer: список, категории, закрытие",
       "step": "#drawer-list .note[data-path]: 2 заметки, ровно одна активная .on с aria-current",
       "ok": true,
-      "detail": "Добро пожаловать | список-8kb8ry"
+      "detail": "Добро пожаловать | список-8ky2dl"
     },
     {
       "scenario": "04 Drawer: список, категории, закрытие",
@@ -387,7 +387,7 @@
       "scenario": "05 Поиск: посимвольный ввод, clear, входы",
       "step": "pressSequentially: посимвольный ввод сохраняет все символы; фильтр → ровно 1 результат",
       "ok": true,
-      "detail": "12 символов → 1 результат «zephyr8kb8ry»"
+      "detail": "12 символов → 1 результат «zephyr8ky2dl»"
     },
     {
       "scenario": "05 Поиск: посимвольный ввод, clear, входы",
@@ -441,7 +441,7 @@
       "scenario": "06 Markdown и wikilink",
       "step": ".wikilink — активная <button> на существующую заметку; клик открывает цель",
       "ok": true,
-      "detail": "клик [[Цель-8kb8ry]] → цель открыта в чтении"
+      "detail": "клик [[Цель-8ky2dl]] → цель открыта в чтении"
     },
     {
       "scenario": "06 Markdown и wikilink",
@@ -453,7 +453,7 @@
       "scenario": "07 Service worker и офлайн",
       "step": "SW: дождаться controller; в Cache Storage есть оболочка, manifest, JS и CSS",
       "ok": true,
-      "detail": "controller=sw.js · lava-own-9f35ebb91a27 · 7 URL"
+      "detail": "controller=sw.js · lava-own-71f650cd462b · 7 URL"
     },
     {
       "scenario": "07 Service worker и офлайн",
@@ -501,7 +501,7 @@
       "scenario": "09 Desktop: создание, «Ещё», поиск",
       "step": "desktop: #new → ввод → «Сохранено» → online reload читает заметку",
       "ok": true,
-      "detail": "desk-8kb8ry"
+      "detail": "desk-8ky2dl"
     },
     {
       "scenario": "09 Desktop: создание, «Ещё», поиск",
@@ -615,19 +615,19 @@
       "scenario": "12 Заметка: переименовать и переместить",
       "step": "подготовка: Work/Новая заметка.md с текстом Old; чтение, drawer",
       "ok": true,
-      "detail": "Work/Новая заметка.md · Old-8kb8ry"
+      "detail": "Work/Новая заметка.md · Old-8ky2dl"
     },
     {
       "scenario": "12 Заметка: переименовать и переместить",
       "step": "#more → #rename-note: prompt «Новое имя заметки», default «Новая заметка»; путь и title обновлены, чтение остаётся",
       "ok": true,
-      "detail": "default=«Новая заметка» → Work/Renamed-8kb8ry.md; .reader h1=«Renamed-8kb8ry»"
+      "detail": "default=«Новая заметка» → Work/Renamed-8ky2dl.md; .reader h1=«Renamed-8ky2dl»"
     },
     {
       "scenario": "12 Заметка: переименовать и переместить",
       "step": "#more → #move-note: prompt/default «Work»; переместить в несуществующую Archive/Deep, active читается",
       "ok": true,
-      "detail": "Archive/Deep/Renamed-8kb8ry.md · Archive/Deep созданы неявно; пустая Work видна"
+      "detail": "Archive/Deep/Renamed-8ky2dl.md · Archive/Deep созданы неявно; пустая Work видна"
     },
     {
       "scenario": "12 Заметка: переименовать и переместить",
@@ -681,7 +681,7 @@
       "scenario": "14 Удаление папок: пустая и непустая",
       "step": "подготовка: корневая Keep + активная Box/Inner/Новая заметка.md (BoxNote)",
       "ok": true,
-      "detail": "Keep (корень) + Box/Inner/Новая заметка.md · BoxNote-8kb8ry"
+      "detail": "Keep (корень) + Box/Inner/Новая заметка.md · BoxNote-8ky2dl"
     },
     {
       "scenario": "14 Удаление папок: пустая и непустая",
@@ -711,7 +711,7 @@
       "scenario": "15 Удаление папки с последней заметкой → пусто",
       "step": "удалить welcome-заметку → активной остаётся свежайшая LastNote",
       "ok": true,
-      "detail": "welcome удалена; открыта LastNote-8kb8ry"
+      "detail": "welcome удалена; открыта LastNote-8ky2dl"
     },
     {
       "scenario": "15 Удаление папки с последней заметкой → пусто",
@@ -753,13 +753,13 @@
       "scenario": "16 FAB «+»: плашки Заметка/Фото/Видео/Файл",
       "step": "#new → #new-note создаёт заметку и открывает редактор; после сохранения и reload она читается",
       "ok": true,
-      "detail": "#new-note → редактор → ChipsNote-8kb8ry; reload → чтение"
+      "detail": "#new-note → редактор → ChipsNote-8ky2dl; reload → чтение"
     },
     {
       "scenario": "16 FAB «+»: плашки Заметка/Фото/Видео/Файл",
-      "step": "#new → #new-photo: accept=image/*,application/octet-stream; фото из чтения → img.embed-media blob: с naturalWidth>0 в текущей заметке",
+      "step": "#new → #new-photo: accept=image/*; фото из чтения → img.embed-media blob: с naturalWidth>0 в текущей заметке",
       "ok": true,
-      "detail": "accept=image/*,application/octet-stream → img blob: 96×72 в текущей заметке"
+      "detail": "accept=image/* → img blob: 96×72 в текущей заметке"
     },
     {
       "scenario": "16 FAB «+»: плашки Заметка/Фото/Видео/Файл",
@@ -775,7 +775,7 @@
     },
     {
       "scenario": "17 Вложения: v1→v2, видео из чтения, reload, повтор, Видео",
-      "step": "#new → #new-video (accept=video/*,application/octet-stream) → setInputFiles clip.mp4: embed в текущей заметке, video с blob: и metadata, Blob в attachments",
+      "step": "#new → #new-video (accept=video/*) → setInputFiles clip.mp4: embed в текущей заметке, video с blob: и metadata, Blob в attachments",
       "ok": true,
       "detail": "video readyState=4, duration=1.00с, blob:; IDB v2 Blob 1750 Б, заметка та же"
     },
@@ -813,11 +813,11 @@
       "scenario": "18 Вложения в редакторе: #attach фото, Файл, повтор, reload",
       "step": "подготовка: #new → #new-note → заметка Media сохранена в редакторе",
       "ok": true,
-      "detail": "Media-8kb8ry · редактор, сохранено"
+      "detail": "Media-8ky2dl · редактор, сохранено"
     },
     {
       "scenario": "18 Вложения в редакторе: #attach фото, Файл, повтор, reload",
-      "step": "#attach → filechooser → #attach-input (accept video/*,image/*,application/octet-stream) photo.png: #editor-embeds img.embed-media blob:, naturalWidth>0, в body и сохранено",
+      "step": "#attach → filechooser → #attach-input (accept video/*,image/*) photo.png: #editor-embeds img.embed-media blob:, naturalWidth>0, в body и сохранено",
       "ok": true,
       "detail": "img 96×72, blob:, naturalWidth=96; #body и статус сохранены"
     },

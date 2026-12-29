@@ -1,5 +1,5 @@
 import { LavaCore } from '../src/own-core/core';
-import type { AttachmentRef, Note } from '../src/own-core/model';
+import type { Note } from '../src/own-core/model';
 import { IndexedDbStorage } from '../src/own-core/indexedDbStorage';
 import { renderMarkdown } from './markdown-view';
 import { icons } from './icons';
@@ -7,17 +7,6 @@ import './theme.css';
 
 type Kind = 'notes' | 'audio' | 'images' | 'videos';
 type Mode = 'read' | 'edit';
-/** Методы папок из ядра (появляются в v0.4; проверяем наличие в рантайме). */
-type FolderApi = {
-  createFolder?: (path: string) => Promise<void>;
-  moveFolder?: (from: string, to: string) => Promise<void>;
-  removeFolder?: (path: string, recursive?: boolean) => Promise<void>;
-};
-/** Методы вложений из ядра (v0.5; проверяем наличие в рантайме). */
-type AttachmentApi = {
-  addAttachment?: (fileName: string, blob: Blob) => Promise<AttachmentRef>;
-  getAttachment?: (path: string) => Promise<Blob | undefined>;
-};
 const KINDS: [Kind, string][] = [
   ['notes', 'Заметки'],
   ['audio', 'Аудио'],
@@ -114,53 +103,9 @@ function leafName(value: string, stripMd: boolean): string | null {
   if (!name || name === '.' || name === '..' || /[\\/]/.test(name)) return null;
   return name;
 }
-function folderApi(): Required<FolderApi> | null {
-  const api = core as unknown as FolderApi;
-  return typeof api.createFolder === 'function' && typeof api.moveFolder === 'function' && typeof api.removeFolder === 'function'
-    ? api as Required<FolderApi>
-    : null;
-}
 function folderTaken(path: string): boolean {
   const lower = path.toLowerCase();
   return core.allFolders().some((folder) => folder.toLowerCase() === lower);
-}
-
-/** Нормализация ссылки: значение из ядра может быть путём, заметкой или пустым. */
-function linkPath(value: unknown): string | null {
-  if (typeof value === 'string') return value.trim() || null;
-  if (value && typeof value === 'object' && typeof (value as { path?: unknown }).path === 'string') return (value as { path: string }).path;
-  return null;
-}
-
-/** Локальный резолв на случай, когда в ядре ещё нет resolveLink/resolveWikilink. */
-function localResolve(target: string): string | null {
-  const norm = (value: string) => value.trim().replace(/\\/g, '/').replace(/\.md$/i, '').replace(/^\/+/, '').toLowerCase();
-  const wanted = norm(target);
-  if (!wanted) return null;
-  const notes = core.list();
-  const byPath = notes.find((note) => norm(note.path) === wanted);
-  if (byPath) return byPath.path;
-  const byTitle = notes.find((note) => norm(note.title) === wanted);
-  if (byTitle) return byTitle.path;
-  const byName = notes.find((note) => norm(note.path.split('/').pop() ?? '') === wanted);
-  return byName?.path ?? null;
-}
-
-/** Ссылка на заметку: сначала метод ядра (resolveLink или resolveWikilink), затем локальный резолв. */
-function resolveLink(target: string, fromPath?: string): string | null {
-  const name = target.split('#')[0].trim();
-  if (!name) return null;
-  const methods = core as unknown as { resolveLink?: (value: string, from?: string) => unknown; resolveWikilink?: (value: string, from?: string) => unknown };
-  for (const method of [methods.resolveLink, methods.resolveWikilink]) {
-    if (typeof method !== 'function') continue;
-    try {
-      const hit = linkPath(method.call(core, name, fromPath));
-      const note = hit ? core.get(hit) : undefined;
-      if (note) return note.path;
-    } catch { /* метод ядра недоступен или бросил — уходим в локальный резолв */ }
-  }
-  const local = localResolve(name);
-  return local ? core.get(local)?.path ?? null : null;
 }
 
 /** Заметки для дерева панели: фильтр категории (поиск живёт в отдельном оверлее). */
@@ -218,7 +163,7 @@ function render(): void {
 /* ───────────────────────── чтение ───────────────────────── */
 
 function renderReader(note: Note): void {
-  let html = renderMarkdown(note.body, (target) => resolveLink(target, note.path));
+  let html = renderMarkdown(note.body, (target) => core.resolveLink(target, note.path)?.path ?? null);
   if (!html.trim()) html = `<h1>${esc(note.title)}</h1><p class="reader-empty">Пустая заметка</p>`;
   else if (!html.trimStart().startsWith('<h1>')) html = `<h1>${esc(note.title)}</h1>${html}`;
   app.innerHTML = `
@@ -248,9 +193,6 @@ function renderReader(note: Note): void {
 /* ───────────────────────── редактор ───────────────────────── */
 
 function renderEditor(note: Note): void {
-  // accept с не-медиа типом: на Android/Xiaomi связка Chrome + системный Google Photo Picker
-  // возвращает в input событие cancel вместо change. Добавка application/octet-stream переключает
-  // Chrome на обычный chooser/DocumentsUI, где выбор фото/видео из галереи работает.
   app.innerHTML = `
     ${topBarHtml(true)}
     <main class="editor">
@@ -259,7 +201,7 @@ function renderEditor(note: Note): void {
       <textarea id="body" placeholder="Пиши здесь…" aria-label="Текст заметки">${esc(note.body)}</textarea>
       <section class="editor-embeds" id="editor-embeds" aria-label="Вложения в заметке" hidden></section>
     </main>
-    <input type="file" id="attach-input" accept="video/*,image/*,application/octet-stream" hidden />
+    <input type="file" id="attach-input" accept="video/*,image/*" hidden />
     ${dockHtml(1)}`;
   bindTop();
   bindDock();
@@ -402,17 +344,11 @@ function toggleNewMenu(): void {
   renderLayers();
 }
 
-/**
- * Плашка «+»: «Заметка» создаёт заметку; «Фото/Видео/Файл» открывают системный пикер.
- * Для «Фото»/«Видео» accept дополнен application/octet-stream: на Android/Xiaomi (Chrome)
- * системный Google Photo Picker на чистом image/* или video/* возвращает в input `cancel`
- * (файл не приходит). Не-медиа тип уводит Chrome в обычный chooser/DocumentsUI, где галерея
- * открывается и работает. «Файл» — любой тип файла.
- */
+/** Плашка «+»: «Заметка» создаёт заметку; «Фото/Видео/Файл» открывают системный пикер. */
 function newChipAction(action: string): void {
   closeNewMenu();
   if (action === 'note') { void createFreshNote(); return; }
-  picker.accept = action === 'photo' ? 'image/*,application/octet-stream' : action === 'video' ? 'video/*,application/octet-stream' : '*/*';
+  picker.accept = action === 'photo' ? 'image/*' : action === 'video' ? 'video/*' : '*/*';
   picker.value = '';
   picker.click();
 }
@@ -740,13 +676,6 @@ async function createNoteIn(folder: string): Promise<void> {
 
 /* ───────────────────────── вложения (v0.5) ───────────────────────── */
 
-function attachmentApi(): Required<AttachmentApi> | null {
-  const api = core as unknown as AttachmentApi;
-  return typeof api.addAttachment === 'function' && typeof api.getAttachment === 'function'
-    ? api as Required<AttachmentApi>
-    : null;
-}
-
 /** Освободить object URL'ы медиа текущего экрана (при перерисовке/уходе). */
 function releaseEmbeds(): void {
   for (const url of embedUrls) URL.revokeObjectURL(url);
@@ -756,12 +685,11 @@ function releaseEmbeds(): void {
 /** Гидратация placeholder'ов .embed[data-embed]: blob из ядра → object URL → медиа-элемент. */
 async function hydrateEmbeds(container: HTMLElement): Promise<void> {
   const nodes = [...container.querySelectorAll<HTMLElement>('[data-embed]')].filter((el) => !el.dataset.hydrated);
-  const api = attachmentApi();
   for (const el of nodes) {
     el.dataset.hydrated = '1';
     const path = el.dataset.embed ?? '';
     try {
-      const blob = api ? await api.getAttachment(path) : undefined;
+      const blob = await core.getAttachment(path);
       if (!blob) { el.innerHTML = '<div class="embed-missing">Вложение не найдено</div>'; continue; }
       if (!el.isConnected) continue;
       const name = path.split('/').pop() || path;
@@ -815,8 +743,6 @@ function appendEmbed(body: string, path: string): string {
  * если открытой заметки нет — создаём новую и вкладываем туда.
  */
 async function attachFile(file: File): Promise<void> {
-  const api = attachmentApi();
-  if (!api) { alert('Ядро ещё не поддерживает вложения'); return; }
   try {
     if (!activePath || !core.get(activePath)) {
       const created = await createFreshNote();
@@ -826,7 +752,7 @@ async function attachFile(file: File): Promise<void> {
     const editing = !reading;
     const status = editing ? app.querySelector<HTMLSpanElement>('#status') : null;
     if (status) { status.textContent = 'Добавляю вложение…'; status.className = 'sub'; }
-    const ref = await api.addAttachment(file.name || 'attachment', file);
+    const ref = await core.addAttachment(file.name || 'attachment', file);
     if (activePath !== path) {
       // Пока файл сохранялся, пользователь ушёл с заметки: дописываем ссылку в сохранённую версию.
       const note = core.get(path);
@@ -918,8 +844,6 @@ async function createFolderIn(parentFolder: string): Promise<void> {
   drawerMenuOpen = false;
   folderMenu = null;
   kindMenuOpen = false;
-  const api = folderApi();
-  if (!api) { alert('Ядро ещё не поддерживает папки'); renderLayers(); return; }
   const raw = prompt(parentFolder ? `Имя новой папки в «${baseOf(parentFolder)}»` : 'Имя новой папки', 'Новая папка');
   if (raw === null) { renderLayers(); return; }
   const name = leafName(raw, false);
@@ -927,7 +851,7 @@ async function createFolderIn(parentFolder: string): Promise<void> {
   const path = parentFolder ? `${parentFolder}/${name}` : name;
   if (folderTaken(path)) { alert(`Папка уже есть: ${path}`); renderLayers(); return; }
   try {
-    await api.createFolder(path);
+    await core.createFolder(path);
     expandPath(parentFolder);
     expandPath(path);
   } catch (error) { alert(errorText(error)); }
@@ -939,8 +863,6 @@ async function renameFolder(folder: string): Promise<void> {
   folderMenu = null;
   drawerMenuOpen = false;
   kindMenuOpen = false;
-  const api = folderApi();
-  if (!api) { alert('Ядро ещё не поддерживает папки'); renderLayers(); return; }
   const parent = dirOf(folder);
   const oldName = baseOf(folder);
   const raw = prompt('Новое имя папки', oldName);
@@ -953,7 +875,7 @@ async function renameFolder(folder: string): Promise<void> {
   const affected = !!activePath && isUnder(activePath, folder);
   try {
     if (affected && flushEditor) await flushEditor();
-    await api.moveFolder(folder, next);
+    await core.moveFolder(folder, next);
     remapExpanded(folder, next);
     if (affected && activePath) activePath = next + activePath.slice(folder.length);
   } catch (error) { alert(errorText(error)); }
@@ -965,8 +887,6 @@ async function moveFolderAction(folder: string): Promise<void> {
   folderMenu = null;
   drawerMenuOpen = false;
   kindMenuOpen = false;
-  const api = folderApi();
-  if (!api) { alert('Ядро ещё не поддерживает папки'); renderLayers(); return; }
   const name = baseOf(folder);
   const raw = prompt(`Куда переместить папку «${name}»? (папка назначения; пусто — корень)`, dirOf(folder));
   if (raw === null) { renderLayers(); return; }
@@ -979,7 +899,7 @@ async function moveFolderAction(folder: string): Promise<void> {
   const affected = !!activePath && isUnder(activePath, folder);
   try {
     if (affected && flushEditor) await flushEditor();
-    await api.moveFolder(folder, next);
+    await core.moveFolder(folder, next);
     remapExpanded(folder, next);
     if (affected && activePath) activePath = next + activePath.slice(folder.length);
     expandPath(dirOf(next));
@@ -992,8 +912,6 @@ async function deleteFolderAction(folder: string): Promise<void> {
   folderMenu = null;
   drawerMenuOpen = false;
   kindMenuOpen = false;
-  const api = folderApi();
-  if (!api) { alert('Ядро ещё не поддерживает папки'); renderLayers(); return; }
   const inside = core.list().filter((note) => note.path.startsWith(folder + '/'));
   const subfolders = core.allFolders().filter((sub) => sub.startsWith(folder + '/'));
   const hasContent = inside.length > 0 || subfolders.length > 0;
@@ -1004,7 +922,7 @@ async function deleteFolderAction(folder: string): Promise<void> {
   const affected = !!activePath && activePath.startsWith(folder + '/');
   if (affected) clearTimeout(saveTimer);
   try {
-    await api.removeFolder(folder, hasContent);
+    await core.removeFolder(folder, hasContent);
   } catch (error) { alert(errorText(error)); renderLayers(); return; }
   for (const path of [...expanded]) if (path === folder || path.startsWith(folder + '/')) expanded.delete(path);
   if (affected) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Lava Own v0.5.1 — e2e smoke: чтение/редактор/поиск/SW, файловый менеджер, вложения (playwright-core + Chrome).
+ * Lava Own v0.5.2 — e2e smoke: чтение/редактор/поиск/SW, файловый менеджер, вложения (playwright-core + Chrome).
  *
  * Запуск из корня репозитория:
  *   node tests/own-pwa/smoke.mjs [--out <dir>]
@@ -22,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..', '..');
-const HELP = 'Lava Own v0.5.1 e2e smoke\n\n  node tests/own-pwa/smoke.mjs [--out <dir>]\n\n  --out <dir>  каталог отчётов и screens/ (по умолчанию tests/own-pwa)\n  -h, --help   эта справка\n\n  env: OWN_DIST, OWN_CHROME, OWN_PLAYWRIGHT (необязательно)\n';
+const HELP = 'Lava Own v0.5.2 e2e smoke\n\n  node tests/own-pwa/smoke.mjs [--out <dir>]\n\n  --out <dir>  каталог отчётов и screens/ (по умолчанию tests/own-pwa)\n  -h, --help   эта справка\n\n  env: OWN_DIST, OWN_CHROME, OWN_PLAYWRIGHT (необязательно)\n';
 const argv = process.argv.slice(2);
 if (argv.includes('--help') || argv.includes('-h')) { console.log(HELP); process.exit(0); }
 let outArg = null;
@@ -338,7 +338,7 @@ async function createReload({ page }) {
     await page.locator('#new-note').click();
     await waitNewEditor(page);
     for (const sel of ['#title', '#body', '#status', '#save', '#attach', '#menu', '#more']) assert(await page.locator(sel).isVisible(), `${sel} не виден`);
-    assert(await page.locator('#attach-input').evaluate((el) => el.type === 'file' && el.hidden && el.accept === 'video/*,image/*,application/octet-stream'), '#attach-input не hidden file video/*,image/*,application/octet-stream');
+    assert(await page.locator('#attach-input').evaluate((el) => el.type === 'file' && el.hidden && el.accept === 'video/*,image/*'), '#attach-input не hidden file video/*,image/*');
     const top = await page.evaluate(() => [...document.querySelectorAll('#app > .note-top > button')].map((b) => b.id));
     eq(top.join(','), 'menu,attach,save,more', 'кнопки шапки редактора');
     eq(await page.locator('.reader').count(), 0, '.reader в редакторе');
@@ -1442,10 +1442,10 @@ async function chipsFlow({ page }) {
     return `#new-note → редактор → ${title}; reload → чтение`;
   })) return;
 
-  await step('#new → #new-photo: accept=image/*,application/octet-stream; фото из чтения → img.embed-media blob: с naturalWidth>0 в текущей заметке', async () => {
+  await step('#new → #new-photo: accept=image/*; фото из чтения → img.embed-media blob: с naturalWidth>0 в текущей заметке', async () => {
     await openNewChips(page);
     await page.locator('#new-photo').click();
-    eq(await page.locator('#new-input').getAttribute('accept'), 'image/*,application/octet-stream', 'accept #new-input для Фото');
+    eq(await page.locator('#new-input').getAttribute('accept'), 'image/*', 'accept #new-input для Фото');
     await page.setInputFiles('#new-input', { name: 'photo.png', mimeType: 'image/png', buffer: PNG });
     const embed = page.locator('.reader .embed[data-embed="attachments/photo.png"]');
     await embed.waitFor({ state: 'visible' });
@@ -1456,7 +1456,7 @@ async function chipsFlow({ page }) {
     }, undefined, { timeout: T.nav });
     const img = await embed.locator('img.embed-media').evaluate((el) => ({ src: el.src, nw: el.naturalWidth }));
     assert(img.src.startsWith('blob:') && img.nw === 96, `img после #new-photo: ${JSON.stringify(img)}`);
-    return 'accept=image/*,application/octet-stream → img blob: 96×72 в текущей заметке';
+    return 'accept=image/* → img blob: 96×72 в текущей заметке';
   });
 }
 
@@ -1474,11 +1474,11 @@ async function attachmentsVideo({ page }) {
     return 'v1 vault прочитан; DB version=2, stores=vault,attachments';
   })) return;
 
-  if (!await step('#new → #new-video (accept=video/*,application/octet-stream) → setInputFiles clip.mp4: embed в текущей заметке, video с blob: и metadata, Blob в attachments', async () => {
+  if (!await step('#new → #new-video (accept=video/*) → setInputFiles clip.mp4: embed в текущей заметке, video с blob: и metadata, Blob в attachments', async () => {
     await openNewChips(page);
     await page.locator('#new-video').click();
     eq(await page.locator('#new-chips').count(), 0, 'плашки после #new-video');
-    eq(await page.locator('#new-input').getAttribute('accept'), 'video/*,application/octet-stream', 'accept #new-input');
+    eq(await page.locator('#new-input').getAttribute('accept'), 'video/*', 'accept #new-input');
     await page.setInputFiles('#new-input', { name: 'clip.mp4', mimeType: 'video/mp4', buffer: MP4 });
     const embed = page.locator('.reader .embed[data-embed="attachments/clip.mp4"]');
     await embed.waitFor({ state: 'visible' });
@@ -1560,7 +1560,7 @@ async function attachmentsVideo({ page }) {
   await step('повтор clip.mp4 → attachments/clip-2.mp4: две video-embed с разными blob:, metadata, оба Blob в IDB, заметка одна', async () => {
     await openNewChips(page);
     await page.locator('#new-video').click();
-    eq(await page.locator('#new-input').getAttribute('accept'), 'video/*,application/octet-stream', 'accept repeat');
+    eq(await page.locator('#new-input').getAttribute('accept'), 'video/*', 'accept repeat');
     await page.setInputFiles('#new-input', { name: 'clip.mp4', mimeType: 'video/mp4', buffer: MP4 });
     const second = page.locator('.reader .embed[data-embed="attachments/clip-2.mp4"]');
     await second.waitFor({ state: 'visible' });
@@ -1595,8 +1595,8 @@ async function editorAttachments({ page }) {
     return `${title} · редактор, сохранено`;
   })) return;
 
-  if (!await step('#attach → filechooser → #attach-input (accept video/*,image/*,application/octet-stream) photo.png: #editor-embeds img.embed-media blob:, naturalWidth>0, в body и сохранено', async () => {
-    eq(await page.locator('#attach-input').getAttribute('accept'), 'video/*,image/*,application/octet-stream', 'accept #attach-input');
+  if (!await step('#attach → filechooser → #attach-input (accept video/*,image/*) photo.png: #editor-embeds img.embed-media blob:, naturalWidth>0, в body и сохранено', async () => {
+    eq(await page.locator('#attach-input').getAttribute('accept'), 'video/*,image/*', 'accept #attach-input');
     const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: T.action }), page.locator('#attach').click()]);
     await chooser.setFiles({ name: 'photo.png', mimeType: 'image/png', buffer: PNG });
     const embed = page.locator('#editor-embeds .embed[data-embed="attachments/photo.png"]');
@@ -1788,7 +1788,7 @@ async function runAll() {
 
 function renderMarkdown(r) {
   const lines = [
-    '# Lava Own v0.5.1 — e2e smoke', '',
+    '# Lava Own v0.5.2 — e2e smoke', '',
     `- Запуск: ${r.startedAt}`, `- Длительность: ${(r.durationMs / 1000).toFixed(2)} с`,
     `- Сборка: ${r.dist}`, `- Итог: PASS ${r.counts.passed} / FAIL ${r.counts.failed}; сценариев PASS ${r.counts.scenariosPassed}/${r.counts.scenarios}`,
     `- Скриншоты: ${r.screenshots.join(', ') || '—'}`, '',
@@ -1823,7 +1823,7 @@ finally {
     const passed = checks.filter((c) => c.ok).length;
     const failed = checks.length - passed;
     const report = {
-      suite: 'Lava Own v0.5.1 e2e smoke', startedAt, durationMs, dist: DIST, base, browser: CHROME,
+      suite: 'Lava Own v0.5.2 e2e smoke', startedAt, durationMs, dist: DIST, base, browser: CHROME,
       counts: { scenarios: scenarioRuns.length, scenariosPassed: scenarioRuns.filter((s) => s.ok).length, checks: checks.length, passed, failed },
       screenshots: shots.map(rel), scenarios: scenarioRuns, checks,
     };

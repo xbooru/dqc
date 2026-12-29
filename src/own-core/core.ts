@@ -227,11 +227,6 @@ export class LavaCore {
     return [...folders].sort((a, b) => a.localeCompare(b, 'ru'));
   }
 
-  /** Псевдоним allFolders (имя из SPEC.md). */
-  folders(): string[] {
-    return this.allFolders();
-  }
-
   get(path: string): Note | undefined {
     return this.notes.get(normalizePath(path));
   }
@@ -467,11 +462,6 @@ export class LavaCore {
       if (titleKeys.has(fold(note.title.trim())) && (!byTitle || compareFresh(note, byTitle) < 0)) byTitle = note;
     }
     return byPathOrName ?? byTitle;
-  }
-
-  /** Псевдоним resolveLink (имя из SPEC.md). */
-  resolveWikilink(target: string, fromPath?: string): Note | undefined {
-    return this.resolveLink(target, fromPath);
   }
 
   /**

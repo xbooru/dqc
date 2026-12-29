@@ -49,8 +49,6 @@ describe('LavaCore.allFolders', () => {
     const expected = ['Дом', 'Дом/Кухня', 'Идеи', 'Идеи/Проекты', 'Идеи/Проекты/Лава', 'Работа'];
     expect(core.allFolders()).toEqual(expected);
     expect(core.allFolders()).toEqual([...expected].sort((a, b) => a.localeCompare(b, 'ru')));
-    expect(core.folders()).toEqual(expected);
-
     const reopened = await makeCore(storage);
     expect(reopened.allFolders()).toEqual(expected);
   });
@@ -193,7 +191,6 @@ describe('LavaCore.resolveLink', () => {
     expect(core.resolveLink('ПЕРВЫЙ ДЕНЬ')).toEqual(day);
     expect(core.resolveLink('daily/2026-01-01')).toEqual(day);
     expect(core.resolveLink('Daily/2026-01-01.MD')).toEqual(day);
-    expect(core.resolveWikilink('утро')).toEqual(morning);
   });
 
   it('strips alias, heading anchor and surrounding brackets; returns undefined for empty or unknown targets', async () => {
