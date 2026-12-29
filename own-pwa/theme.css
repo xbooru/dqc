@@ -21,7 +21,7 @@
   font-size: 16px;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); overflow-x: hidden; }
+html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); overflow-x: clip; }
 /* Только html: на body этот параметр в Chrome Android ломает тач-скролл (проверено на WebAPK). */
 html { overscroll-behavior-y: none; }
 body { -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
