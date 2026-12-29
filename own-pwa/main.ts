@@ -1254,6 +1254,15 @@ async function deleteFolderAction(folder: string): Promise<void> {
 
 window.addEventListener('pagehide', releaseEmbeds);
 
+/* Плавающие док и FAB прячем при прокрутке вниз (не перекрывают контент), показываем при прокрутке вверх/у верха. */
+let lastScrollY = window.scrollY;
+window.addEventListener('scroll', () => {
+  const y = window.scrollY;
+  if (y > lastScrollY + 8 && y > 140) document.body.classList.add('dock-hidden');
+  else if (y < lastScrollY - 8 || y < 40) document.body.classList.remove('dock-hidden');
+  lastScrollY = y;
+}, { passive: true });
+
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
   if (newMenuOpen) { closeNewMenu(); return; }

@@ -73,6 +73,8 @@ h1, h2, h3, h4, h5, h6, p { margin-top: 0; }
 .fab { position: fixed; z-index: 5; right: max(15px, calc(50% - 365px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 20px); width: 56px; height: 56px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 19px; background: var(--accent); color: var(--on-accent); box-shadow: 0 5px 14px rgba(0, 0, 0, .18), 0 1px 3px rgba(0, 0, 0, .10); }
 .fab:active { transform: scale(.97); }
 .fab .ic { width: 27px; height: 27px; stroke-width: 2; }
+.dock, .fab { transition: transform .22s ease, opacity .22s ease; }
+body.dock-hidden .dock, body.dock-hidden .fab { transform: translateY(calc(100% + 32px)); opacity: 0; pointer-events: none; }
 
 /* ── плашки «+» над FAB: Заметка / Фото / Видео / Файл ── */
 .new-scrim { position: fixed; inset: 0; z-index: 24; background: rgba(0, 0, 0, .16); }
@@ -116,9 +118,9 @@ audio.embed-media { height: 44px; }
 .embed-remove::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; }
 
 /* ── пустое хранилище ── */
-.empty-vault { padding: 120px var(--pad); text-align: center; color: var(--muted); }
-.empty-vault h1 { color: var(--text); font-size: 24px; font-weight: 650; margin: 0 0 10px; letter-spacing: -.01em; }
-.empty-vault p { font-size: 15px; margin: 0; }
+.empty-vault { padding: 96px var(--pad); text-align: center; color: var(--muted); }
+.empty-vault h1 { color: var(--text); font-size: 26px; font-weight: 650; margin: 0 0 10px; letter-spacing: -.01em; }
+.empty-vault p { font-size: 16px; margin: 0; }
 
 /* ── левая панель (файлы) ── */
 .scrim { position: fixed; inset: 0; z-index: 20; background: var(--scrim); }
