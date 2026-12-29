@@ -121,6 +121,7 @@ function topBarHtml(editing = false): string {
       <div class="spacer"></div>
       ${editing ? `<button class="icon-btn" id="attach" aria-label="Добавить вложение" title="Добавить вложение">${icons.paperclip}</button><button class="icon-btn" id="save" aria-label="Сохранить" title="Сохранить">${icons.check}</button>` : ''}
       <button class="icon-btn" id="more" aria-label="Ещё" title="Ещё" aria-haspopup="menu">${icons.dots}</button>
+      ${editing ? '' : `<button class="icon-btn" id="edit" aria-label="Редактировать" title="Редактировать">${icons.pencil}</button>`}
     </header>`;
 }
 
@@ -135,6 +136,7 @@ function dockHtml(tabs: number): string {
 function bindTop(): void {
   app.querySelector('#menu')?.addEventListener('click', openDrawer);
   app.querySelector('#more')?.addEventListener('click', openMore);
+  app.querySelector('#edit')?.addEventListener('click', () => { void toggleMode(); });
 }
 
 function bindDock(): void {
@@ -682,32 +684,106 @@ function releaseEmbeds(): void {
   embedUrls.length = 0;
 }
 
-/** Гидратация placeholder'ов .embed[data-embed]: blob из ядра → object URL → медиа-элемент. */
+/** Гидратация placeholder'ов .embed[data-embed]: кнопка удаления сразу, затем blob из ядра → object URL → медиа. */
 async function hydrateEmbeds(container: HTMLElement): Promise<void> {
-  const nodes = [...container.querySelectorAll<HTMLElement>('[data-embed]')].filter((el) => !el.dataset.hydrated);
+  const nodes = [...container.querySelectorAll<HTMLElement>('.embed[data-embed]')];
+  // 1) Синхронно: у каждого embed есть кнопка удаления ещё до прихода blob (и у отсутствующих вложений тоже).
   for (const el of nodes) {
+    if (el.querySelector('.embed-remove')) continue;
+    const path = el.dataset.embed ?? '';
+    const name = path.split('/').pop() || path;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'embed-remove';
+    button.dataset.embed = path;
+    button.setAttribute('aria-label', `Удалить вложение ${name}`);
+    button.title = 'Удалить вложение';
+    button.innerHTML = icons.x;
+    button.addEventListener('click', (event) => { event.preventDefault(); event.stopPropagation(); void removeEmbed(path); });
+    el.appendChild(button);
+  }
+  // 2) Асинхронно: медиа / заглушка (в .embed-body, чтобы не затереть кнопку).
+  for (const el of nodes) {
+    if (el.dataset.hydrated) continue;
     el.dataset.hydrated = '1';
     const path = el.dataset.embed ?? '';
+    const body = document.createElement('div');
+    body.className = 'embed-body';
     try {
       const blob = await core.getAttachment(path);
-      if (!blob) { el.innerHTML = '<div class="embed-missing">Вложение не найдено</div>'; continue; }
       if (!el.isConnected) continue;
-      const name = path.split('/').pop() || path;
-      const ext = name.split('.').pop()?.toLowerCase() ?? '';
-      const type = blob.type.toLowerCase();
-      const kind = type.startsWith('video/') || (!type && /^(mp4|webm|mov|mkv|m4v)$/.test(ext)) ? 'video'
-        : type.startsWith('image/') || (!type && /^(png|jpe?g|webp|gif|bmp|svg)$/.test(ext)) ? 'image'
-        : type.startsWith('audio/') || (!type && /^(mp3|wav|ogg|m4a|aac|flac)$/.test(ext)) ? 'audio'
-        : 'file';
-      const url = URL.createObjectURL(blob);
-      embedUrls.push(url);
-      if (kind === 'video') el.innerHTML = `<video class="embed-media" controls playsinline preload="metadata" src="${url}"></video>`;
-      else if (kind === 'image') el.innerHTML = `<img class="embed-media" alt="${esc(name)}" src="${url}" loading="lazy" />`;
-      else if (kind === 'audio') el.innerHTML = `<audio class="embed-media" controls preload="metadata" src="${url}"></audio>`;
-      else el.innerHTML = `<a class="embed-file" href="${url}" target="_blank" rel="noopener" download="${esc(name)}">${esc(name)}</a>`;
+      if (!blob) {
+        body.classList.add('embed-missing');
+        body.textContent = 'Вложение не найдено';
+      } else {
+        const name = path.split('/').pop() || path;
+        const ext = name.split('.').pop()?.toLowerCase() ?? '';
+        const type = blob.type.toLowerCase();
+        const kind = type.startsWith('video/') || (!type && /^(mp4|webm|mov|mkv|m4v)$/.test(ext)) ? 'video'
+          : type.startsWith('image/') || (!type && /^(png|jpe?g|webp|gif|bmp|svg)$/.test(ext)) ? 'image'
+          : type.startsWith('audio/') || (!type && /^(mp3|wav|ogg|m4a|aac|flac)$/.test(ext)) ? 'audio'
+          : 'file';
+        const url = URL.createObjectURL(blob);
+        embedUrls.push(url);
+        if (kind === 'video') body.innerHTML = `<video class="embed-media" controls playsinline preload="metadata" src="${url}"></video>`;
+        else if (kind === 'image') body.innerHTML = `<img class="embed-media" alt="${esc(name)}" src="${url}" loading="lazy" />`;
+        else if (kind === 'audio') body.innerHTML = `<audio class="embed-media" controls preload="metadata" src="${url}"></audio>`;
+        else body.innerHTML = `<a class="embed-file" href="${url}" target="_blank" rel="noopener" download="${esc(name)}">${esc(name)}</a>`;
+      }
     } catch {
-      el.innerHTML = '<div class="embed-missing">Вложение не найдено</div>';
+      body.classList.add('embed-missing');
+      body.textContent = 'Вложение не найдено';
     }
+    el.appendChild(body);
+  }
+}
+
+/** Убрать из body все вхождения ![[path]] / ![[path|алиас]]; строки, где был только embed, удаляются целиком. */
+function stripEmbeds(body: string, path: string): string {
+  const re = new RegExp('!\\[\\[' + path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:\\|[^\\]\\n]*)?\\]\\]', 'g');
+  const out: string[] = [];
+  for (const line of body.split('\n')) {
+    if (!line.includes('![[')) { out.push(line); continue; }
+    const replaced = line.replace(re, '');
+    if (replaced === line) { out.push(line); continue; }
+    if (!replaced.trim()) continue;
+    const cleaned = replaced.replace(/[ \t]{2,}/g, ' ').trimEnd();
+    out.push(line.startsWith('![[') ? cleaned.replace(/^[ \t]+/, '') : cleaned);
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n');
+}
+
+/** Удалить вложение из текущей заметки (все вхождения embed) + blob, если на путь больше никто не ссылается. */
+async function removeEmbed(path: string): Promise<void> {
+  const notePath = activePath;
+  if (!notePath || !core.get(notePath)) return;
+  const name = path.split('/').pop() || path;
+  if (!confirm(`Удалить вложение «${name}»?`)) return;
+  try {
+    if (!reading) {
+      // Редактор: синхронизируем #body, сохраняем и обновляем превью.
+      const bodyEl = app.querySelector<HTMLTextAreaElement>('#body');
+      if (!bodyEl || !bodyEl.isConnected) return;
+      const next = stripEmbeds(bodyEl.value, path);
+      if (next === bodyEl.value) return;
+      bodyEl.value = next;
+      bodyEl.dispatchEvent(new Event('input', { bubbles: true }));
+      await flushEditor?.();
+      await refreshEditorEmbeds();
+    } else {
+      // Чтение: обновляем body в ядре и перерисовываем чтение (остаёмся в чтении).
+      const note = core.get(notePath);
+      if (!note) return;
+      const next = stripEmbeds(note.body, path);
+      if (next === note.body) return;
+      await core.update(notePath, { body: next });
+      render();
+    }
+    // Blob удаляем только если на путь больше не ссылается ни одна заметка.
+    const referenced = core.list().some((note) => note.attachments.some((a) => a.path === path));
+    if (!referenced) await core.deleteAttachment(path);
+  } catch (error) {
+    alert(errorText(error));
   }
 }
 

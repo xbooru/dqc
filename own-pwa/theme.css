@@ -95,7 +95,7 @@ body.new-menu-open .fab { z-index: 26; }
 .editor-embeds .embed { margin: 0; }
 
 /* ── вложения-embed (видео/фото/аудио) ── */
-.embed { margin: 14px 0; }
+.embed { position: relative; margin: 14px 0; }
 .reader .embed { margin: 16px 0; }
 .embed-media { display: block; width: 100%; max-width: 100%; border-radius: 14px; }
 video.embed-media { max-height: 70vh; background: #000; }
@@ -104,6 +104,10 @@ audio.embed-media { height: 44px; }
 .embed-missing { padding: 12px 14px; background: var(--pill); border-radius: 12px; color: var(--muted); font-size: 14px; }
 .reader .embed-file, .editor-embeds .embed-file { display: inline-flex; align-items: center; max-width: 100%; padding: 11px 15px; border-radius: 12px; background: var(--pill); color: var(--text); font-size: 15px; line-height: 1.35; text-decoration: none; overflow-wrap: anywhere; }
 .reader .embed-file:hover, .reader .embed-file:active, .editor-embeds .embed-file:hover, .editor-embeds .embed-file:active { background: var(--pill-active); }
+.embed-remove { position: absolute; z-index: 2; top: 8px; right: 8px; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: rgba(20, 20, 20, .62); color: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, .22); }
+.embed-remove .ic { width: 17px; height: 17px; stroke-width: 2.2; }
+.embed-remove:hover, .embed-remove:active { background: rgba(20, 20, 20, .82); }
+.embed-remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ── пустое хранилище ── */
 .empty-vault { padding: 120px var(--pad); text-align: center; color: var(--muted); }
