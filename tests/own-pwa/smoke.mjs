@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * Lava Own v0.5.2 — e2e smoke: чтение/редактор/поиск/SW, файловый менеджер, вложения (playwright-core + Chrome).
+ * Lava Own v0.6.1 — e2e smoke: чтение/редактор/поиск/SW, файловый менеджер, вложения, #edit/удаление, S3-title (playwright-core + Chrome).
  *
  * Запуск из корня репозитория:
  *   node tests/own-pwa/smoke.mjs [--out <dir>]
  *
  * По умолчанию сам поднимает статический сервер для own-pwa-dist на 127.0.0.1:0
- * (случайный свободный порт), гоняет 18 изолированных сценариев (16 мобильных
+ * (случайный свободный порт), гоняет 22 изолированных сценария (20 мобильных
  * 390×844 и 2 desktop 1440×900) и пишет report.md / report.json / screens/*.png
  * в tests/own-pwa. --out <dir> меняет каталог артефактов (внутри него — screens/).
  * Перед прогоном старые PNG в screens/ и fail-*.png очищаются; exit code 1, если
@@ -22,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..', '..');
-const HELP = 'Lava Own v0.5.2 e2e smoke\n\n  node tests/own-pwa/smoke.mjs [--out <dir>]\n\n  --out <dir>  каталог отчётов и screens/ (по умолчанию tests/own-pwa)\n  -h, --help   эта справка\n\n  env: OWN_DIST, OWN_CHROME, OWN_PLAYWRIGHT (необязательно)\n';
+const HELP = 'Lava Own v0.6.1 e2e smoke\n\n  node tests/own-pwa/smoke.mjs [--out <dir>]\n\n  --out <dir>  каталог отчётов и screens/ (по умолчанию tests/own-pwa)\n  -h, --help   эта справка\n\n  env: OWN_DIST, OWN_CHROME, OWN_PLAYWRIGHT (необязательно)\n';
 const argv = process.argv.slice(2);
 if (argv.includes('--help') || argv.includes('-h')) { console.log(HELP); process.exit(0); }
 let outArg = null;
@@ -271,7 +271,7 @@ async function firstLoad({ page }) {
     return `h1="${h1}"`;
   })) return;
 
-  await step('компоновка v0.3: сверху #menu/#more, снизу .dock, счётчик «1» не кнопка, фиолетовый #new', async () => {
+  await step('компоновка v0.6: сверху #menu/#more/#edit, снизу .dock, счётчик «1» не кнопка, фиолетовый #new', async () => {
     const v = await page.evaluate(() => {
       const q = (s) => document.querySelector(s);
       const count = q('.dock .tab-count');
@@ -284,14 +284,14 @@ async function firstLoad({ page }) {
         newTop: newBtn.getBoundingClientRect().top, height: innerHeight, save: !!q('#save'),
       };
     });
-    eq(v.top.join(','), 'menu,more', 'кнопки шапки в чтении');
+    eq(v.top.join(','), 'menu,more,edit', 'кнопки шапки в чтении');
     assert(!v.save, '#save не должно быть в чтении');
     eq(v.tabTag, 'SPAN', 'тег счётчика'); assert(!v.tabInButton, 'счётчик является кнопкой'); eq(v.tabText, '1', 'счётчик вкладок');
     eq(v.dockSearch, 'BUTTON', '#search-open в .dock');
     eq(v.newBg, 'rgb(152, 115, 247)', 'фон #new');
     assert(v.menuTop < 100, `#menu не сверху (top=${v.menuTop})`);
     assert(v.dockTop > v.height - 160 && v.newTop > v.height - 160, 'dock/FAB не снизу');
-    return 'menu,more / dock + SPAN 1 / #new rgb(152,115,247)';
+    return 'menu,more,edit / dock + SPAN 1 / #new rgb(152,115,247)';
   });
 
   await step('светлая тема: фон body rgb(255, 255, 255)', async () => {
@@ -1690,6 +1690,394 @@ async function editorAttachments({ page }) {
   });
 }
 
+/* ───────────────────────── v0.6: #edit, ввод текста, удаление embed ───────────────────────── */
+
+async function editTypingRemoveRead({ page }) {
+  const title = 'Edit-' + RUN;
+  const paragraph = 'Короткий текст для проверки ввода.';
+  const body = `# ${title}\n\n${paragraph}`;
+  const typed = 'Typed-' + RUN + '.';
+  const embed = '.reader .embed[data-embed="attachments/photo.png"]';
+  const remove = '.reader .embed-remove[data-embed="attachments/photo.png"]';
+  if (!await step('подготовка: заметка Edit в чтении; #new-photo photo.png → .embed-body img blob:, .embed-remove[data-embed] с SVG ×', async () => {
+    await go(page);
+    await createViaUI(page, title, body);
+    await toReading(page);
+    await openNewChips(page);
+    await page.locator('#new-photo').click();
+    eq(await page.locator('#new-input').getAttribute('accept'), 'image/*', 'accept Фото');
+    await page.setInputFiles('#new-input', { name: 'photo.png', mimeType: 'image/png', buffer: PNG });
+    await page.locator(embed).waitFor({ state: 'visible' });
+    await page.waitForFunction(() => {
+      const el = document.querySelector('.reader .embed[data-embed="attachments/photo.png"]');
+      const img = el?.querySelector('.embed-body img.embed-media');
+      return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.complete && img.naturalWidth > 0;
+    }, undefined, { timeout: T.nav });
+    const btn = page.locator(remove);
+    await btn.waitFor({ state: 'visible' });
+    const info = await btn.evaluate((el) => ({
+      tag: el.tagName, aria: el.getAttribute('aria-label'), title: el.getAttribute('title'), svg: !!el.querySelector('svg.ic'), parent: el.parentElement?.classList.contains('embed'),
+    }));
+    assert(info.tag === 'BUTTON' && info.aria === 'Удалить вложение photo.png' && info.title === 'Удалить вложение' && info.svg && info.parent, `embed-remove: ${JSON.stringify(info)}`);
+    eq(await page.locator(`${embed} .embed-body img.embed-media`).count(), 1, '.embed-body с img');
+    return '.embed-body img blob: 96×72; .embed-remove[data-embed] — BUTTON, aria/title, SVG ×';
+  })) return;
+
+  if (!await step('скриншот read-edit-remove.png', async () => {
+    await page.locator(embed).scrollIntoViewIfNeeded();
+    return shot(page, 'read-edit-remove');
+  })) return;
+
+  if (!await step('#edit в чтении: 44×44, aria «Редактировать», SVG-карандаш, справа от #more; тап → сразу редактор', async () => {
+    const v = await page.evaluate(() => {
+      const e = document.querySelector('#edit'); const m = document.querySelector('#more'); const r = e.getBoundingClientRect(); const mr = m.getBoundingClientRect();
+      return { w: r.width, h: r.height, aria: e.getAttribute('aria-label'), svg: !!e.querySelector('svg.ic'), x: r.x, mx: mr.x, top: [...document.querySelectorAll('#app > .note-top > button')].map((b) => b.id) };
+    });
+    eq(v.w, 44, 'ширина #edit'); eq(v.h, 44, 'высота #edit'); eq(v.aria, 'Редактировать', 'aria #edit');
+    assert(v.svg, 'SVG в #edit'); assert(v.x > v.mx, '#edit не справа от #more'); eq(v.top.join(','), 'menu,more,edit', 'шапка чтения');
+    await page.locator('#edit').click();
+    await page.locator('#title').waitFor({ state: 'visible' });
+    eq(await page.locator('#edit').count(), 0, '#edit в редакторе');
+    eq((await page.evaluate(() => [...document.querySelectorAll('#app > .note-top > button')].map((b) => b.id))).join(','), 'menu,attach,save,more', 'шапка редактора');
+    eq(await page.locator('.reader').count(), 0, '.reader после #edit');
+    const preview = page.locator('#editor-embeds .embed[data-embed="attachments/photo.png"]');
+    await preview.waitFor({ state: 'visible' });
+    await page.waitForFunction(() => {
+      const el = document.querySelector('#editor-embeds .embed[data-embed="attachments/photo.png"]');
+      const img = el?.querySelector('.embed-body img.embed-media');
+      return !!img && img.src.startsWith('blob:') && img.naturalWidth > 0;
+    }, undefined, { timeout: T.nav });
+    assert(await page.locator('#editor-embeds .embed-remove[data-embed="attachments/photo.png"]').isVisible(), '× в #editor-embeds не виден');
+    return '#edit 44×44 → редактор; #edit нет; превью img + .embed-remove';
+  })) return;
+
+  if (!await step('скриншот editor-preview-remove.png', async () => {
+    await page.locator('#editor-embeds').scrollIntoViewIfNeeded();
+    return shot(page, 'editor-preview-remove');
+  })) return;
+
+  if (!await step('набор текста в #body (pressSequentially после Ctrl+End) → #save → reload: текст и вложение на месте; #edit и × снова в чтении', async () => {
+    const bodyEl = page.locator('#body');
+    await bodyEl.focus();
+    await bodyEl.press('Control+End');
+    const before = await bodyEl.inputValue();
+    await bodyEl.pressSequentially(typed, { delay: 10, timeout: T.action });
+    eq(await bodyEl.inputValue(), before + typed, 'значение #body после посимвольного ввода');
+    await page.locator('#save').click();
+    await waitSaved(page);
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    eq(await text(page, '#app .reader h1'), title, 'заголовок после reload');
+    const readText = await text(page, '#app .reader');
+    assert(readText.includes(typed) && readText.includes(paragraph), 'набранный/исходный текст не виден после reload');
+    await page.waitForFunction(() => {
+      const el = document.querySelector('.reader .embed[data-embed="attachments/photo.png"]');
+      const img = el?.querySelector('.embed-body img.embed-media');
+      return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.naturalWidth > 0;
+    }, undefined, { timeout: T.nav });
+    assert(await page.locator('#edit').isVisible(), '#edit после reload');
+    assert(await page.locator(remove).isVisible(), '× после reload');
+    return `набрано «${typed}» (${typed.length} симв.); reload → текст + img + #edit + ×`;
+  })) return;
+
+  if (!await step('.embed-remove в чтении: cancel → embed и Blob живы; accept → embed/× и Blob удалены, чтение и #edit остаются; «Изображения» обновляются', async () => {
+    await openDrawer(page);
+    await page.locator('#kind-toggle').click();
+    await page.locator('#kind-menu').waitFor({ state: 'visible' });
+    await page.locator('.kind[data-kind="images"]').click();
+    await page.waitForFunction(() => document.querySelectorAll('#drawer-list .note').length === 1, undefined, { timeout: T.action });
+    eq((await page.locator('#drawer-list .note').innerText()).trim(), title, 'Edit в категории Изображения до удаления');
+    await page.locator('#kind-toggle').click();
+    await page.locator('#kind-menu').waitFor({ state: 'visible' });
+    await page.locator('.kind[data-kind="notes"]').click();
+    await page.keyboard.press('Escape');
+    await page.locator('#drawer').waitFor({ state: 'hidden' });
+
+    let info = await dialogAction(page, () => page.locator(remove).click(), { accept: false });
+    eq(info.type, 'confirm', 'тип cancel'); eq(info.message, 'Удалить вложение «photo.png»?', 'confirm cancel');
+    eq(await page.locator(embed).count(), 1, 'embed после cancel');
+    await page.waitForFunction(() => !!document.querySelector('.reader .embed[data-embed="attachments/photo.png"] img.embed-media')?.naturalWidth, undefined, { timeout: T.action });
+    let db = await idbInspect(page, ['attachments/photo.png']);
+    assert(db.blobs['attachments/photo.png']?.ok, 'Blob удалён после cancel');
+    assert((await text(page, '#app .reader')).includes(typed), 'текст после cancel');
+
+    info = await dialogAction(page, () => page.locator(remove).click(), { accept: true });
+    eq(info.type, 'confirm', 'тип accept'); eq(info.message, 'Удалить вложение «photo.png»?', 'confirm accept');
+    await page.locator(embed).waitFor({ state: 'detached' });
+    eq(await page.locator(remove).count(), 0, '× осталась после accept');
+    assert(await page.locator('.reader').isVisible(), '.reader пропал'); assert(await page.locator('#edit').isVisible(), '#edit пропал');
+    const readText = await text(page, '#app .reader');
+    assert(readText.includes(typed) && readText.includes(paragraph), 'текст заметки изменился после удаления embed');
+    assert(!readText.includes('attachments/photo.png'), 'путь embed виден в .reader');
+    db = await idbInspect(page, ['attachments/photo.png']);
+    assert(!db.blobs['attachments/photo.png'].ok, `Blob остался: ${JSON.stringify(db.blobs)}`);
+
+    await openDrawer(page);
+    await page.locator('#kind-toggle').click();
+    await page.locator('#kind-menu').waitFor({ state: 'visible' });
+    await page.locator('.kind[data-kind="images"]').click();
+    await page.locator('#drawer-list .drawer-empty').waitFor({ state: 'visible' });
+    eq(await page.locator('#drawer-list .note').count(), 0, 'заметка осталась в Изображениях');
+    await page.locator('#kind-toggle').click();
+    await page.locator('#kind-menu').waitFor({ state: 'visible' });
+    await page.locator('.kind[data-kind="notes"]').click();
+    await page.keyboard.press('Escape');
+    await page.locator('#drawer').waitFor({ state: 'hidden' });
+    return 'cancel: embed+Blob живы; accept: embed/× и Blob удалены, .reader/#edit на месте; Изображения → пусто';
+  })) return;
+
+  await step('reload после удаления вложения: текст Edit на месте, embed/× отсутствуют, #edit виден', async () => {
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    eq(await text(page, '#app .reader h1'), title, 'H1 после reload');
+    const readText = await text(page, '#app .reader');
+    assert(readText.includes(typed) && readText.includes(paragraph), 'текст после reload потерян');
+    eq(await page.locator('.reader .embed').count(), 0, 'embed после reload');
+    eq(await page.locator('.reader .embed-remove').count(), 0, '× после reload');
+    assert(await page.locator('#edit').isVisible(), '#edit после reload');
+    return 'reload: текст сохранён, embed/× нет, #edit на месте';
+  });
+}
+
+async function editorRemoveEmbed({ page }) {
+  const title = 'EditorRemove-' + RUN;
+  const before = 'Текст до вложения.';
+  const after = 'Текст после вложения.';
+  const sourceBody = `${before}\n\n![[attachments/photo.png]]\n\n![[attachments/photo.png|фото]]\n\n${after}`;
+  const btn = '#editor-embeds .embed-remove[data-embed="attachments/photo.png"]';
+  if (!await step('подготовка: в редакторе два вхождения photo.png (прямое и |алиас), но один .embed-превью с .embed-remove ×', async () => {
+    await go(page);
+    await createViaUI(page, title, '');
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: T.action }), page.locator('#attach').click()]);
+    await chooser.setFiles({ name: 'photo.png', mimeType: 'image/png', buffer: PNG });
+    await page.waitForFunction(() => {
+      const el = document.querySelector('#editor-embeds .embed[data-embed="attachments/photo.png"]');
+      const img = el?.querySelector('.embed-body img.embed-media');
+      return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.naturalWidth > 0;
+    }, undefined, { timeout: T.nav });
+    await page.locator('#body').fill(sourceBody);
+    await page.locator('#save').click();
+    await waitSaved(page);
+    await page.waitForFunction(() => {
+      const el = document.querySelector('#editor-embeds .embed[data-embed="attachments/photo.png"]');
+      const img = el?.querySelector('.embed-body img.embed-media');
+      return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:');
+    }, undefined, { timeout: T.nav });
+    eq(await page.locator('#editor-embeds .embed[data-embed]').count(), 1, 'уникальных .embed-превью');
+    assert(await page.locator(btn).isVisible(), '× в редакторе не виден');
+    assert(await page.locator(`${btn} svg.ic`).count() === 1, 'SVG × в редакторе');
+    eq(await page.locator('#body').inputValue(), sourceBody, 'body с двумя вхождениями');
+    return 'body: 2 вхождения (второе с алиасом), 1 превью .embed с .embed-remove';
+  })) return;
+
+  if (!await step('× в #editor-embeds → confirm cancel: #body, превью и Blob не меняются', async () => {
+    const info = await dialogAction(page, () => page.locator(btn).click(), { accept: false });
+    eq(info.type, 'confirm', 'тип cancel'); eq(info.message, 'Удалить вложение «photo.png»?', 'confirm cancel');
+    eq(await page.locator('#body').inputValue(), sourceBody, 'body после cancel');
+    eq(await page.locator('#editor-embeds .embed[data-embed]').count(), 1, 'превью после cancel');
+    const db = await idbInspect(page, ['attachments/photo.png']);
+    assert(db.blobs['attachments/photo.png']?.ok, 'Blob удалён после cancel');
+    return 'cancel: body с обоими вхождениями, превью и Blob на месте';
+  })) return;
+
+  if (!await step('× в #editor-embeds → confirm accept: оба вхождения (включая алиас) убраны из #body, превью скрыто, Blob удалён, редактор остаётся', async () => {
+    const info = await dialogAction(page, () => page.locator(btn).click(), { accept: true });
+    eq(info.type, 'confirm', 'тип accept'); eq(info.message, 'Удалить вложение «photo.png»?', 'confirm accept');
+    await page.waitForFunction(() => !(document.querySelector('#body')?.value || '').includes('attachments/photo.png'), undefined, { timeout: T.action });
+    const value = await page.locator('#body').inputValue();
+    assert(value.includes(before) && value.includes(after), `текст вокруг вложений: ${JSON.stringify(value)}`);
+    assert(!value.includes('photo.png') && !value.includes('! [[') && !value.includes('![['), `embed не удалён: ${JSON.stringify(value)}`);
+    await waitSaved(page);
+    await page.waitForFunction(() => {
+      const box = document.querySelector('#editor-embeds');
+      return !!box && (box.hidden || !box.querySelector('.embed'));
+    }, undefined, { timeout: T.action });
+    eq(await page.locator('#editor-embeds .embed[data-embed]').count(), 0, 'превью после accept');
+    eq(await page.locator('#editor-embeds .embed-remove').count(), 0, '× после accept');
+    assert(await page.locator('#title').isVisible() && await page.locator('#body').isVisible() && await page.locator('.reader').count() === 0, 'редактор сменился');
+    const db = await idbInspect(page, ['attachments/photo.png']);
+    assert(!db.blobs['attachments/photo.png'].ok, `Blob остался: ${JSON.stringify(db.blobs)}`);
+    return 'accept: удалены оба вхождения (включая alias), превью пусто, Blob нет, редактор остаётся';
+  })) return;
+
+  await step('reload после удаления в редакторе: текст до/после на месте, embed и .embed-remove отсутствуют, #edit виден', async () => {
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    eq(await text(page, '#app .reader h1'), title, 'H1 после reload');
+    const readText = await text(page, '#app .reader');
+    assert(readText.includes(before) && readText.includes(after), 'текст до/после пропал');
+    assert(!readText.includes('photo.png'), 'embed остался в .reader');
+    eq(await page.locator('.reader .embed').count(), 0, 'embed после reload');
+    eq(await page.locator('.reader .embed-remove').count(), 0, '× после reload');
+    assert(await page.locator('#edit').isVisible(), '#edit после reload');
+    return 'reload: текст сохранён, embed/× нет, #edit на месте';
+  });
+}
+
+async function sharedAttachment({ page }) {
+  const a = 'SharedA-' + RUN;
+  const b = 'SharedB-' + RUN;
+  const path = 'attachments/shared.png';
+  const bodyA = `# ${a}\n\nОбщая фотография.`;
+  const bodyB = `# ${b}\n\nВторая заметка со ссылкой.\n\n![[attachments/shared.png]]\n\nКонец.`;
+  if (!await step('подготовка: A с shared.png (blob + embed), B со ссылкой ![[attachments/shared.png]] и своим превью', async () => {
+    await go(page);
+    await createViaUI(page, a, bodyA);
+    await toReading(page);
+    await openNewChips(page);
+    await page.locator('#new-photo').click();
+    await page.setInputFiles('#new-input', { name: 'shared.png', mimeType: 'image/png', buffer: PNG });
+    await page.waitForFunction((p) => {
+      const el = document.querySelector(`.reader .embed[data-embed="${p}"]`);
+      const img = el?.querySelector('.embed-body img.embed-media');
+      return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.naturalWidth > 0;
+    }, path, { timeout: T.nav });
+    await createViaUI(page, b, bodyB);
+    await page.waitForFunction((p) => {
+      const el = document.querySelector(`#editor-embeds .embed[data-embed="${p}"]`);
+      const img = el?.querySelector('.embed-body img.embed-media');
+      return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.naturalWidth > 0;
+    }, path, { timeout: T.nav });
+    await toReading(page);
+    await page.waitForFunction((p) => {
+      const el = document.querySelector(`.reader .embed[data-embed="${p}"]`);
+      const img = el?.querySelector('.embed-body img.embed-media');
+      return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.naturalWidth > 0;
+    }, path, { timeout: T.nav });
+    const db = await idbInspect(page, [path]);
+    assert(db.blobs[path]?.ok && db.blobs[path].type === 'image/png' && db.blobs[path].sha256 === PNG_SHA, `shared Blob в IDB: ${JSON.stringify(db.blobs)}`);
+    return `${a} (создала Blob) + ${b} (ссылается на ${path}); обе читают img`;
+  })) return;
+
+  if (!await step('удалить из A: A без embed, но Blob остаётся (B ещё ссылается); «Изображения» показывают только B', async () => {
+    await openDrawer(page);
+    await page.locator('#drawer-list .note', { hasText: a }).click();
+    await page.locator('#drawer').waitFor({ state: 'hidden' });
+    await page.waitForFunction((t) => document.querySelector('.reader h1')?.textContent?.trim() === t, a, { timeout: T.action });
+    await page.waitForFunction((p) => {
+      const el = document.querySelector(`.reader .embed[data-embed="${p}"]`);
+      const img = el?.querySelector('.embed-body img.embed-media');
+      return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.naturalWidth > 0;
+    }, path, { timeout: T.nav });
+    const info = await dialogAction(page, () => page.locator(`.reader .embed-remove[data-embed="${path}"]`).click(), { accept: true });
+    eq(info.message, 'Удалить вложение «shared.png»?', 'confirm A');
+    await page.locator(`.reader .embed[data-embed="${path}"]`).waitFor({ state: 'detached' });
+    assert((await text(page, '#app .reader')).includes('Общая фотография.'), 'текст A пропал');
+    let db = await idbInspect(page, [path]);
+    assert(db.blobs[path]?.ok, `Blob удалён, хотя B ещё ссылается: ${JSON.stringify(db.blobs)}`);
+    await openDrawer(page);
+    await page.locator('#kind-toggle').click();
+    await page.locator('#kind-menu').waitFor({ state: 'visible' });
+    await page.locator('.kind[data-kind="images"]').click();
+    await page.waitForFunction(() => document.querySelectorAll('#drawer-list .note').length === 1, undefined, { timeout: T.action });
+    eq((await page.locator('#drawer-list .note').innerText()).trim(), b, 'в Изображениях должна остаться только B');
+    await page.locator('#kind-toggle').click();
+    await page.locator('#kind-menu').waitFor({ state: 'visible' });
+    await page.locator('.kind[data-kind="notes"]').click();
+    await page.locator('#drawer-list .note', { hasText: b }).click();
+    await page.locator('#drawer').waitFor({ state: 'hidden' });
+    await page.waitForFunction((t) => document.querySelector('.reader h1')?.textContent?.trim() === t, b, { timeout: T.action });
+    return `A очищена; Blob жив (${db.blobs[path].size} Б); «Изображения» показывают только ${b}`;
+  })) return;
+
+  await step('удалить из B (последняя ссылка): Blob исчезает из attachments; «Изображения» пусты; reload сохраняет очистку', async () => {
+    await page.waitForFunction((p) => {
+      const el = document.querySelector(`.reader .embed[data-embed="${p}"]`);
+      const img = el?.querySelector('.embed-body img.embed-media');
+      return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.naturalWidth > 0;
+    }, path, { timeout: T.nav });
+    const info = await dialogAction(page, () => page.locator(`.reader .embed-remove[data-embed="${path}"]`).click(), { accept: true });
+    eq(info.message, 'Удалить вложение «shared.png»?', 'confirm B');
+    await page.locator(`.reader .embed[data-embed="${path}"]`).waitFor({ state: 'detached' });
+    assert((await text(page, '#app .reader')).includes('Вторая заметка со ссылкой'), 'текст B пропал');
+    let db = await idbInspect(page, [path]);
+    assert(!db.blobs[path].ok, `Blob остался после последней ссылки: ${JSON.stringify(db.blobs)}`);
+    await openDrawer(page);
+    await page.locator('#kind-toggle').click();
+    await page.locator('#kind-menu').waitFor({ state: 'visible' });
+    await page.locator('.kind[data-kind="images"]').click();
+    await page.locator('#drawer-list .drawer-empty').waitFor({ state: 'visible' });
+    eq(await page.locator('#drawer-list .note').count(), 0, 'заметки в Изображениях после удаления');
+    await page.locator('#kind-toggle').click();
+    await page.locator('#kind-menu').waitFor({ state: 'visible' });
+    await page.locator('.kind[data-kind="notes"]').click();
+    await page.keyboard.press('Escape');
+    await page.locator('#drawer').waitFor({ state: 'hidden' });
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    eq(await text(page, '#app .reader h1'), b, 'активная B после reload');
+    assert((await text(page, '#app .reader')).includes('Вторая заметка со ссылкой'), 'текст B после reload');
+    eq(await page.locator('.reader .embed').count(), 0, 'embed после reload');
+    return 'B очищена → Blob удалён; «Изображения» пусты; reload: текст B без embed';
+  });
+}
+
+/* ───────────────────────── v0.6.1: регрессия S3 (title при attach/remove из чтения) ───────────────────────── */
+
+async function titleReadingRegression({ page }) {
+  const title = 'Мой заголовок';
+  const body = 'Текст без H1.';
+  const path = 'attachments/photo.png';
+  const embed = `.reader .embed[data-embed="${path}"]`;
+  const remove = `.reader .embed-remove[data-embed="${path}"]`;
+  if (!await step('S3-регрессия: «Мой заголовок» + body без H1 → #new-photo в чтении: .reader h1 и drawer сохраняют title, img/blob и body на месте', async () => {
+    await go(page);
+    await createViaUI(page, title, body);
+    await toReading(page);
+    eq(await text(page, '#app .reader h1'), title, 'h1 до вложения');
+    await openNewChips(page);
+    await page.locator('#new-photo').click();
+    await page.setInputFiles('#new-input', { name: 'photo.png', mimeType: 'image/png', buffer: PNG });
+    await page.locator(embed).waitFor({ state: 'visible' });
+    await page.waitForFunction(() => {
+      const el = document.querySelector('.reader .embed[data-embed="attachments/photo.png"]');
+      const img = el?.querySelector('.embed-body img.embed-media');
+      return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.naturalWidth > 0;
+    }, undefined, { timeout: T.nav });
+    eq(await text(page, '#app .reader h1'), title, 'h1 после вложения из чтения');
+    assert((await text(page, '#app .reader')).includes(body), 'body пропал после вложения');
+    let db = await idbInspect(page, [path]);
+    assert(db.blobs[path]?.ok && db.blobs[path].type === 'image/png' && db.blobs[path].size === PNG.length, `Blob после вложения: ${JSON.stringify(db.blobs)}`);
+    assert((db.snapshot?.notes || []).some((n) => n.title === title), 'title в IndexedDB после вложения потерян');
+    await openDrawer(page);
+    eq((await page.locator('#drawer-list .note.on').innerText()).trim(), title, 'title в drawer после вложения');
+    await page.keyboard.press('Escape');
+    await page.locator('#drawer').waitFor({ state: 'hidden' });
+    return 'attach из чтения: .reader h1 и drawer = «Мой заголовок»; img blob:, Blob 249 Б и body на месте';
+  })) return;
+
+  if (!await step('S3-регрессия: .embed-remove в чтении → .reader h1 и drawer сохраняют «Мой заголовок»; body сохранён, embed/Blob удалены', async () => {
+    const info = await dialogAction(page, () => page.locator(remove).click(), { accept: true });
+    eq(info.type, 'confirm', 'тип confirm');
+    eq(info.message, 'Удалить вложение «photo.png»?', 'confirm удаления');
+    await page.locator(embed).waitFor({ state: 'detached' });
+    eq(await text(page, '#app .reader h1'), title, 'h1 после удаления из чтения');
+    const readText = await text(page, '#app .reader');
+    assert(readText.includes(body), 'body пропал после удаления embed');
+    assert(!readText.includes('attachments/photo.png'), 'путь embed остался в .reader');
+    const db = await idbInspect(page, [path]);
+    assert(!db.blobs[path].ok, `Blob не удалён: ${JSON.stringify(db.blobs)}`);
+    assert((db.snapshot?.notes || []).some((n) => n.title === title), 'title в IndexedDB после удаления потерян');
+    await openDrawer(page);
+    eq((await page.locator('#drawer-list .note.on').innerText()).trim(), title, 'title в drawer после удаления');
+    await page.keyboard.press('Escape');
+    await page.locator('#drawer').waitFor({ state: 'hidden' });
+    return 'remove из чтения: .reader h1 и drawer = «Мой заголовок»; body сохранён, embed/Blob удалены';
+  })) return;
+
+  await step('S3-регрессия: reload — title «Мой заголовок» и body без H1 сохранены, embed/× отсутствуют', async () => {
+    await page.reload({ waitUntil: 'load' });
+    await page.locator('#app .reader').waitFor({ state: 'visible' });
+    eq(await text(page, '#app .reader h1'), title, 'h1 после reload');
+    assert((await text(page, '#app .reader')).includes(body), 'body после reload');
+    eq(await page.locator('.reader .embed').count(), 0, 'embed после reload');
+    eq(await page.locator('.reader .embed-remove').count(), 0, '× после reload');
+    await openDrawer(page);
+    eq((await page.locator('#drawer-list .note.on').innerText()).trim(), title, 'title в drawer после reload');
+    return 'reload: «Мой заголовок» и body без H1 на месте; embed/× нет';
+  });
+}
+
 const SCENARIOS = [
   { id: '01', title: 'Первая загрузка', viewport: MOBILE, fn: firstLoad },
   { id: '02', title: 'Создание, автосохранение, reload', viewport: MOBILE, fn: createReload },
@@ -1709,6 +2097,10 @@ const SCENARIOS = [
   { id: '16', title: 'FAB «+»: плашки Заметка/Фото/Видео/Файл', viewport: MOBILE, fn: chipsFlow },
   { id: '17', title: 'Вложения: v1→v2, видео из чтения, reload, повтор, Видео', viewport: MOBILE, fn: attachmentsVideo },
   { id: '18', title: 'Вложения в редакторе: #attach фото, Файл, повтор, reload', viewport: MOBILE, fn: editorAttachments },
+  { id: '19', title: '#edit, ввод текста, удаление embed в чтении', viewport: MOBILE, fn: editTypingRemoveRead },
+  { id: '20', title: 'Удаление embed в редакторе: алиас, #body, превью, Blob', viewport: MOBILE, fn: editorRemoveEmbed },
+  { id: '21', title: 'Общий Blob двух заметок: удаление до последней ссылки', viewport: MOBILE, fn: sharedAttachment },
+  { id: '22', title: 'S3-регрессия: title «Мой заголовок» при attach/remove в чтении', viewport: MOBILE, fn: titleReadingRegression },
 ];
 
 async function runScenario(s) {
@@ -1788,7 +2180,7 @@ async function runAll() {
 
 function renderMarkdown(r) {
   const lines = [
-    '# Lava Own v0.5.2 — e2e smoke', '',
+    '# Lava Own v0.6.1 — e2e smoke', '',
     `- Запуск: ${r.startedAt}`, `- Длительность: ${(r.durationMs / 1000).toFixed(2)} с`,
     `- Сборка: ${r.dist}`, `- Итог: PASS ${r.counts.passed} / FAIL ${r.counts.failed}; сценариев PASS ${r.counts.scenariosPassed}/${r.counts.scenarios}`,
     `- Скриншоты: ${r.screenshots.join(', ') || '—'}`, '',
@@ -1823,7 +2215,7 @@ finally {
     const passed = checks.filter((c) => c.ok).length;
     const failed = checks.length - passed;
     const report = {
-      suite: 'Lava Own v0.5.2 e2e smoke', startedAt, durationMs, dist: DIST, base, browser: CHROME,
+      suite: 'Lava Own v0.6.1 e2e smoke', startedAt, durationMs, dist: DIST, base, browser: CHROME,
       counts: { scenarios: scenarioRuns.length, scenariosPassed: scenarioRuns.filter((s) => s.ok).length, checks: checks.length, passed, failed },
       screenshots: shots.map(rel), scenarios: scenarioRuns, checks,
     };

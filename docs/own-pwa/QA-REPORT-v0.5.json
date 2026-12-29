@@ -1,15 +1,15 @@
 {
-  "suite": "Lava Own v0.5.2 e2e smoke",
-  "startedAt": "2026-12-29T10:45:20.649Z",
-  "durationMs": 30255,
+  "suite": "Lava Own v0.6.1 e2e smoke",
+  "startedAt": "2026-12-29T11:07:15.666Z",
+  "durationMs": 38734,
   "dist": "C:\\Users\\Chuwi\\Downloads\\dqc\\lava-own\\own-pwa-dist",
-  "base": "http://127.0.0.1:60743/",
+  "base": "http://127.0.0.1:56595/",
   "browser": "C:/Program Files/Google/Chrome/Application/chrome.exe",
   "counts": {
-    "scenarios": 18,
-    "scenariosPassed": 18,
-    "checks": 110,
-    "passed": 110,
+    "scenarios": 22,
+    "scenariosPassed": 22,
+    "checks": 131,
+    "passed": 131,
     "failed": 0
   },
   "screenshots": [
@@ -24,7 +24,9 @@
     "screens/tree.png",
     "screens/chips.png",
     "screens/read-video.png",
-    "screens/editor-attachments.png"
+    "screens/editor-attachments.png",
+    "screens/read-edit-remove.png",
+    "screens/editor-preview-remove.png"
   ],
   "scenarios": [
     {
@@ -32,7 +34,7 @@
       "title": "Первая загрузка",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1279,
+      "elapsedMs": 1273,
       "checks": 8,
       "passedChecks": 8
     },
@@ -41,7 +43,7 @@
       "title": "Создание, автосохранение, reload",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1457,
+      "elapsedMs": 1460,
       "checks": 5,
       "passedChecks": 5
     },
@@ -50,7 +52,7 @@
       "title": "Ещё: режим, правка, удаление",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 2608,
+      "elapsedMs": 2701,
       "checks": 9,
       "passedChecks": 9
     },
@@ -59,7 +61,7 @@
       "title": "Drawer: список, категории, закрытие",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1803,
+      "elapsedMs": 1847,
       "checks": 9,
       "passedChecks": 9
     },
@@ -68,7 +70,7 @@
       "title": "Поиск: посимвольный ввод, clear, входы",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1972,
+      "elapsedMs": 1918,
       "checks": 8,
       "passedChecks": 8
     },
@@ -77,7 +79,7 @@
       "title": "Markdown и wikilink",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1468,
+      "elapsedMs": 1523,
       "checks": 4,
       "passedChecks": 4
     },
@@ -86,7 +88,7 @@
       "title": "Service worker и офлайн",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 998,
+      "elapsedMs": 1094,
       "checks": 4,
       "passedChecks": 4
     },
@@ -95,7 +97,7 @@
       "title": "Desktop: чтение",
       "viewport": "1440×900",
       "ok": true,
-      "elapsedMs": 391,
+      "elapsedMs": 490,
       "checks": 4,
       "passedChecks": 4
     },
@@ -104,7 +106,7 @@
       "title": "Desktop: создание, «Ещё», поиск",
       "viewport": "1440×900",
       "ok": true,
-      "elapsedMs": 1621,
+      "elapsedMs": 1633,
       "checks": 4,
       "passedChecks": 4
     },
@@ -113,7 +115,7 @@
       "title": "Дерево: папки, вложенность, создание, reload",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 2745,
+      "elapsedMs": 2873,
       "checks": 12,
       "passedChecks": 12
     },
@@ -122,7 +124,7 @@
       "title": "Корень: меню drawer, новые заметки и коллизии",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1246,
+      "elapsedMs": 1411,
       "checks": 3,
       "passedChecks": 3
     },
@@ -131,7 +133,7 @@
       "title": "Заметка: переименовать и переместить",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1315,
+      "elapsedMs": 1465,
       "checks": 5,
       "passedChecks": 5
     },
@@ -140,7 +142,7 @@
       "title": "Папка: переименовать и переместить",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1418,
+      "elapsedMs": 1483,
       "checks": 5,
       "passedChecks": 5
     },
@@ -149,7 +151,7 @@
       "title": "Удаление папок: пустая и непустая",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 2082,
+      "elapsedMs": 2214,
       "checks": 5,
       "passedChecks": 5
     },
@@ -158,7 +160,7 @@
       "title": "Удаление папки с последней заметкой → пусто",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1329,
+      "elapsedMs": 1342,
       "checks": 5,
       "passedChecks": 5
     },
@@ -167,7 +169,7 @@
       "title": "FAB «+»: плашки Заметка/Фото/Видео/Файл",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1422,
+      "elapsedMs": 1377,
       "checks": 6,
       "passedChecks": 6
     },
@@ -176,7 +178,7 @@
       "title": "Вложения: v1→v2, видео из чтения, reload, повтор, Видео",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 2251,
+      "elapsedMs": 2069,
       "checks": 7,
       "passedChecks": 7
     },
@@ -185,9 +187,45 @@
       "title": "Вложения в редакторе: #attach фото, Файл, повтор, reload",
       "viewport": "390×844",
       "ok": true,
-      "elapsedMs": 1495,
+      "elapsedMs": 1603,
       "checks": 7,
       "passedChecks": 7
+    },
+    {
+      "id": "19",
+      "title": "#edit, ввод текста, удаление embed в чтении",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 2428,
+      "checks": 8,
+      "passedChecks": 8
+    },
+    {
+      "id": "20",
+      "title": "Удаление embed в редакторе: алиас, #body, превью, Blob",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 1152,
+      "checks": 5,
+      "passedChecks": 5
+    },
+    {
+      "id": "21",
+      "title": "Общий Blob двух заметок: удаление до последней ссылки",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 2553,
+      "checks": 4,
+      "passedChecks": 4
+    },
+    {
+      "id": "22",
+      "title": "S3-регрессия: title «Мой заголовок» при attach/remove в чтении",
+      "viewport": "390×844",
+      "ok": true,
+      "elapsedMs": 1419,
+      "checks": 4,
+      "passedChecks": 4
     }
   ],
   "checks": [
@@ -199,9 +237,9 @@
     },
     {
       "scenario": "01 Первая загрузка",
-      "step": "компоновка v0.3: сверху #menu/#more, снизу .dock, счётчик «1» не кнопка, фиолетовый #new",
+      "step": "компоновка v0.6: сверху #menu/#more/#edit, снизу .dock, счётчик «1» не кнопка, фиолетовый #new",
       "ok": true,
-      "detail": "menu,more / dock + SPAN 1 / #new rgb(152,115,247)"
+      "detail": "menu,more,edit / dock + SPAN 1 / #new rgb(152,115,247)"
     },
     {
       "scenario": "01 Первая загрузка",
@@ -213,7 +251,7 @@
       "scenario": "01 Первая загрузка",
       "step": "SVG-иконки .ic на месте и видимы",
       "ok": true,
-      "detail": "4 кнопки с .ic, всего svg.ic=4"
+      "detail": "4 кнопки с .ic, всего svg.ic=5"
     },
     {
       "scenario": "01 Первая загрузка",
@@ -247,9 +285,9 @@
     },
     {
       "scenario": "02 Создание, автосохранение, reload",
-      "step": "ввод уникальных title/body (zephyr8ky2dl) → статус «Сохранено» (IndexedDB)",
+      "step": "ввод уникальных title/body (zephyr8lq91u) → статус «Сохранено» (IndexedDB)",
       "ok": true,
-      "detail": "«Сохранено локально» · zephyr8ky2dl"
+      "detail": "«Сохранено локально» · zephyr8lq91u"
     },
     {
       "scenario": "02 Создание, автосохранение, reload",
@@ -273,7 +311,7 @@
       "scenario": "03 Ещё: режим, правка, удаление",
       "step": "подготовка: welcome + две новые заметки через UI; перейти в чтение B",
       "ok": true,
-      "detail": "alf-8ky2dl, bet-8ky2dl"
+      "detail": "alf-8lq91u, bet-8lq91u"
     },
     {
       "scenario": "03 Ещё: режим, правка, удаление",
@@ -333,7 +371,7 @@
       "scenario": "04 Drawer: список, категории, закрытие",
       "step": "#drawer-list .note[data-path]: 2 заметки, ровно одна активная .on с aria-current",
       "ok": true,
-      "detail": "Добро пожаловать | список-8ky2dl"
+      "detail": "Добро пожаловать | список-8lq91u"
     },
     {
       "scenario": "04 Drawer: список, категории, закрытие",
@@ -387,7 +425,7 @@
       "scenario": "05 Поиск: посимвольный ввод, clear, входы",
       "step": "pressSequentially: посимвольный ввод сохраняет все символы; фильтр → ровно 1 результат",
       "ok": true,
-      "detail": "12 символов → 1 результат «zephyr8ky2dl»"
+      "detail": "12 символов → 1 результат «zephyr8lq91u»"
     },
     {
       "scenario": "05 Поиск: посимвольный ввод, clear, входы",
@@ -441,7 +479,7 @@
       "scenario": "06 Markdown и wikilink",
       "step": ".wikilink — активная <button> на существующую заметку; клик открывает цель",
       "ok": true,
-      "detail": "клик [[Цель-8ky2dl]] → цель открыта в чтении"
+      "detail": "клик [[Цель-8lq91u]] → цель открыта в чтении"
     },
     {
       "scenario": "06 Markdown и wikilink",
@@ -453,7 +491,7 @@
       "scenario": "07 Service worker и офлайн",
       "step": "SW: дождаться controller; в Cache Storage есть оболочка, manifest, JS и CSS",
       "ok": true,
-      "detail": "controller=sw.js · lava-own-71f650cd462b · 7 URL"
+      "detail": "controller=sw.js · lava-own-ad52e7e43dbb · 7 URL"
     },
     {
       "scenario": "07 Service worker и офлайн",
@@ -483,7 +521,7 @@
       "scenario": "08 Desktop: чтение",
       "step": "desktop: белый фон, .ic, #app ≤ 760px, нет горизонтального скролла",
       "ok": true,
-      "detail": "bg=white, #app=760px, scrollWidth=1440≤1440, svg.ic=4"
+      "detail": "bg=white, #app=760px, scrollWidth=1440≤1440, svg.ic=5"
     },
     {
       "scenario": "08 Desktop: чтение",
@@ -501,7 +539,7 @@
       "scenario": "09 Desktop: создание, «Ещё», поиск",
       "step": "desktop: #new → ввод → «Сохранено» → online reload читает заметку",
       "ok": true,
-      "detail": "desk-8ky2dl"
+      "detail": "desk-8lq91u"
     },
     {
       "scenario": "09 Desktop: создание, «Ещё», поиск",
@@ -615,19 +653,19 @@
       "scenario": "12 Заметка: переименовать и переместить",
       "step": "подготовка: Work/Новая заметка.md с текстом Old; чтение, drawer",
       "ok": true,
-      "detail": "Work/Новая заметка.md · Old-8ky2dl"
+      "detail": "Work/Новая заметка.md · Old-8lq91u"
     },
     {
       "scenario": "12 Заметка: переименовать и переместить",
       "step": "#more → #rename-note: prompt «Новое имя заметки», default «Новая заметка»; путь и title обновлены, чтение остаётся",
       "ok": true,
-      "detail": "default=«Новая заметка» → Work/Renamed-8ky2dl.md; .reader h1=«Renamed-8ky2dl»"
+      "detail": "default=«Новая заметка» → Work/Renamed-8lq91u.md; .reader h1=«Renamed-8lq91u»"
     },
     {
       "scenario": "12 Заметка: переименовать и переместить",
       "step": "#more → #move-note: prompt/default «Work»; переместить в несуществующую Archive/Deep, active читается",
       "ok": true,
-      "detail": "Archive/Deep/Renamed-8ky2dl.md · Archive/Deep созданы неявно; пустая Work видна"
+      "detail": "Archive/Deep/Renamed-8lq91u.md · Archive/Deep созданы неявно; пустая Work видна"
     },
     {
       "scenario": "12 Заметка: переименовать и переместить",
@@ -681,7 +719,7 @@
       "scenario": "14 Удаление папок: пустая и непустая",
       "step": "подготовка: корневая Keep + активная Box/Inner/Новая заметка.md (BoxNote)",
       "ok": true,
-      "detail": "Keep (корень) + Box/Inner/Новая заметка.md · BoxNote-8ky2dl"
+      "detail": "Keep (корень) + Box/Inner/Новая заметка.md · BoxNote-8lq91u"
     },
     {
       "scenario": "14 Удаление папок: пустая и непустая",
@@ -711,7 +749,7 @@
       "scenario": "15 Удаление папки с последней заметкой → пусто",
       "step": "удалить welcome-заметку → активной остаётся свежайшая LastNote",
       "ok": true,
-      "detail": "welcome удалена; открыта LastNote-8ky2dl"
+      "detail": "welcome удалена; открыта LastNote-8lq91u"
     },
     {
       "scenario": "15 Удаление папки с последней заметкой → пусто",
@@ -753,7 +791,7 @@
       "scenario": "16 FAB «+»: плашки Заметка/Фото/Видео/Файл",
       "step": "#new → #new-note создаёт заметку и открывает редактор; после сохранения и reload она читается",
       "ok": true,
-      "detail": "#new-note → редактор → ChipsNote-8ky2dl; reload → чтение"
+      "detail": "#new-note → редактор → ChipsNote-8lq91u; reload → чтение"
     },
     {
       "scenario": "16 FAB «+»: плашки Заметка/Фото/Видео/Файл",
@@ -813,7 +851,7 @@
       "scenario": "18 Вложения в редакторе: #attach фото, Файл, повтор, reload",
       "step": "подготовка: #new → #new-note → заметка Media сохранена в редакторе",
       "ok": true,
-      "detail": "Media-8ky2dl · редактор, сохранено"
+      "detail": "Media-8lq91u · редактор, сохранено"
     },
     {
       "scenario": "18 Вложения в редакторе: #attach фото, Файл, повтор, reload",
@@ -847,6 +885,132 @@
     },
     {
       "scenario": "18 Вложения в редакторе: #attach фото, Файл, повтор, reload",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "19 #edit, ввод текста, удаление embed в чтении",
+      "step": "подготовка: заметка Edit в чтении; #new-photo photo.png → .embed-body img blob:, .embed-remove[data-embed] с SVG ×",
+      "ok": true,
+      "detail": ".embed-body img blob: 96×72; .embed-remove[data-embed] — BUTTON, aria/title, SVG ×"
+    },
+    {
+      "scenario": "19 #edit, ввод текста, удаление embed в чтении",
+      "step": "скриншот read-edit-remove.png",
+      "ok": true,
+      "detail": "screens/read-edit-remove.png"
+    },
+    {
+      "scenario": "19 #edit, ввод текста, удаление embed в чтении",
+      "step": "#edit в чтении: 44×44, aria «Редактировать», SVG-карандаш, справа от #more; тап → сразу редактор",
+      "ok": true,
+      "detail": "#edit 44×44 → редактор; #edit нет; превью img + .embed-remove"
+    },
+    {
+      "scenario": "19 #edit, ввод текста, удаление embed в чтении",
+      "step": "скриншот editor-preview-remove.png",
+      "ok": true,
+      "detail": "screens/editor-preview-remove.png"
+    },
+    {
+      "scenario": "19 #edit, ввод текста, удаление embed в чтении",
+      "step": "набор текста в #body (pressSequentially после Ctrl+End) → #save → reload: текст и вложение на месте; #edit и × снова в чтении",
+      "ok": true,
+      "detail": "набрано «Typed-8lq91u.» (13 симв.); reload → текст + img + #edit + ×"
+    },
+    {
+      "scenario": "19 #edit, ввод текста, удаление embed в чтении",
+      "step": ".embed-remove в чтении: cancel → embed и Blob живы; accept → embed/× и Blob удалены, чтение и #edit остаются; «Изображения» обновляются",
+      "ok": true,
+      "detail": "cancel: embed+Blob живы; accept: embed/× и Blob удалены, .reader/#edit на месте; Изображения → пусто"
+    },
+    {
+      "scenario": "19 #edit, ввод текста, удаление embed в чтении",
+      "step": "reload после удаления вложения: текст Edit на месте, embed/× отсутствуют, #edit виден",
+      "ok": true,
+      "detail": "reload: текст сохранён, embed/× нет, #edit на месте"
+    },
+    {
+      "scenario": "19 #edit, ввод текста, удаление embed в чтении",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "20 Удаление embed в редакторе: алиас, #body, превью, Blob",
+      "step": "подготовка: в редакторе два вхождения photo.png (прямое и |алиас), но один .embed-превью с .embed-remove ×",
+      "ok": true,
+      "detail": "body: 2 вхождения (второе с алиасом), 1 превью .embed с .embed-remove"
+    },
+    {
+      "scenario": "20 Удаление embed в редакторе: алиас, #body, превью, Blob",
+      "step": "× в #editor-embeds → confirm cancel: #body, превью и Blob не меняются",
+      "ok": true,
+      "detail": "cancel: body с обоими вхождениями, превью и Blob на месте"
+    },
+    {
+      "scenario": "20 Удаление embed в редакторе: алиас, #body, превью, Blob",
+      "step": "× в #editor-embeds → confirm accept: оба вхождения (включая алиас) убраны из #body, превью скрыто, Blob удалён, редактор остаётся",
+      "ok": true,
+      "detail": "accept: удалены оба вхождения (включая alias), превью пусто, Blob нет, редактор остаётся"
+    },
+    {
+      "scenario": "20 Удаление embed в редакторе: алиас, #body, превью, Blob",
+      "step": "reload после удаления в редакторе: текст до/после на месте, embed и .embed-remove отсутствуют, #edit виден",
+      "ok": true,
+      "detail": "reload: текст сохранён, embed/× нет, #edit на месте"
+    },
+    {
+      "scenario": "20 Удаление embed в редакторе: алиас, #body, превью, Blob",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "21 Общий Blob двух заметок: удаление до последней ссылки",
+      "step": "подготовка: A с shared.png (blob + embed), B со ссылкой ![[attachments/shared.png]] и своим превью",
+      "ok": true,
+      "detail": "SharedA-8lq91u (создала Blob) + SharedB-8lq91u (ссылается на attachments/shared.png); обе читают img"
+    },
+    {
+      "scenario": "21 Общий Blob двух заметок: удаление до последней ссылки",
+      "step": "удалить из A: A без embed, но Blob остаётся (B ещё ссылается); «Изображения» показывают только B",
+      "ok": true,
+      "detail": "A очищена; Blob жив (249 Б); «Изображения» показывают только SharedB-8lq91u"
+    },
+    {
+      "scenario": "21 Общий Blob двух заметок: удаление до последней ссылки",
+      "step": "удалить из B (последняя ссылка): Blob исчезает из attachments; «Изображения» пусты; reload сохраняет очистку",
+      "ok": true,
+      "detail": "B очищена → Blob удалён; «Изображения» пусты; reload: текст B без embed"
+    },
+    {
+      "scenario": "21 Общий Blob двух заметок: удаление до последней ссылки",
+      "step": "console errors=0 / pageerrors=0",
+      "ok": true,
+      "detail": "console=0, pageerror=0"
+    },
+    {
+      "scenario": "22 S3-регрессия: title «Мой заголовок» при attach/remove в чтении",
+      "step": "S3-регрессия: «Мой заголовок» + body без H1 → #new-photo в чтении: .reader h1 и drawer сохраняют title, img/blob и body на месте",
+      "ok": true,
+      "detail": "attach из чтения: .reader h1 и drawer = «Мой заголовок»; img blob:, Blob 249 Б и body на месте"
+    },
+    {
+      "scenario": "22 S3-регрессия: title «Мой заголовок» при attach/remove в чтении",
+      "step": "S3-регрессия: .embed-remove в чтении → .reader h1 и drawer сохраняют «Мой заголовок»; body сохранён, embed/Blob удалены",
+      "ok": true,
+      "detail": "remove из чтения: .reader h1 и drawer = «Мой заголовок»; body сохранён, embed/Blob удалены"
+    },
+    {
+      "scenario": "22 S3-регрессия: title «Мой заголовок» при attach/remove в чтении",
+      "step": "S3-регрессия: reload — title «Мой заголовок» и body без H1 сохранены, embed/× отсутствуют",
+      "ok": true,
+      "detail": "reload: «Мой заголовок» и body без H1 на месте; embed/× нет"
+    },
+    {
+      "scenario": "22 S3-регрессия: title «Мой заголовок» при attach/remove в чтении",
       "step": "console errors=0 / pageerrors=0",
       "ok": true,
       "detail": "console=0, pageerror=0"

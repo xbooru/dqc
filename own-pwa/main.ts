@@ -776,7 +776,7 @@ async function removeEmbed(path: string): Promise<void> {
       if (!note) return;
       const next = stripEmbeds(note.body, path);
       if (next === note.body) return;
-      await core.update(notePath, { body: next });
+      await core.update(notePath, { title: note.title, body: next });
       render();
     }
     // Blob удаляем только если на путь больше не ссылается ни одна заметка.
@@ -832,7 +832,7 @@ async function attachFile(file: File): Promise<void> {
     if (activePath !== path) {
       // Пока файл сохранялся, пользователь ушёл с заметки: дописываем ссылку в сохранённую версию.
       const note = core.get(path);
-      if (note) await core.update(path, { body: appendEmbed(note.body, ref.path) });
+      if (note) await core.update(path, { title: note.title, body: appendEmbed(note.body, ref.path) });
       return;
     }
     if (!reading) {
@@ -847,14 +847,14 @@ async function attachFile(file: File): Promise<void> {
       }
       const note = core.get(path);
       if (!note) return;
-      await core.update(path, { body: appendEmbed(note.body, ref.path) });
+      await core.update(path, { title: note.title, body: appendEmbed(note.body, ref.path) });
       render();
       return;
     }
     // Режим чтения: обновляем заметку и перерисовываем чтение с новым embed.
     const note = core.get(path);
     if (!note) return;
-    await core.update(path, { body: appendEmbed(note.body, ref.path) });
+    await core.update(path, { title: note.title, body: appendEmbed(note.body, ref.path) });
     render();
     await embedDone;
     app.querySelector<HTMLElement>('.reader .embed:last-child')?.scrollIntoView({ block: 'center' });
