@@ -90,10 +90,11 @@ body.new-menu-open .fab { z-index: 26; }
 .sub { color: var(--muted); font-size: 11px; }
 .sub.ok { color: var(--ok); }
 .editor textarea { flex: 0 0 auto; width: 100%; height: auto; min-height: 28px; overflow: hidden; resize: none; background: transparent; border: 0; outline: none; padding: 0; margin: 0; font-size: 18px; line-height: 1.55; color: var(--text); }
-.editor textarea:placeholder-shown { min-height: 84px; }
 .sub.err { color: var(--danger); }
-.editor-embeds { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
-.editor-embeds .embed { margin: 0; }
+.editor-blocks { display: flex; flex-direction: column; }
+/* пустой текстовый блок под вложением — тап-зона ~1.5 строки; пустая заметка целиком — ~3 строки */
+.editor-blocks > textarea:placeholder-shown { min-height: 44px; }
+.editor-blocks > textarea:only-child:placeholder-shown { min-height: 84px; }
 
 /* ── вложения-embed (видео/фото/аудио) ── */
 .embed { position: relative; margin: 14px 0; }
@@ -103,8 +104,8 @@ video.embed-media { max-height: 70vh; background: #000; }
 img.embed-media { height: auto; max-height: 70vh; object-fit: contain; background: var(--pill); }
 audio.embed-media { height: 44px; }
 .embed-missing { padding: 12px 14px; background: var(--pill); border-radius: 12px; color: var(--muted); font-size: 14px; }
-.reader .embed-file, .editor-embeds .embed-file { display: inline-flex; align-items: center; max-width: 100%; padding: 11px 15px; border-radius: 12px; background: var(--pill); color: var(--text); font-size: 15px; line-height: 1.35; text-decoration: none; overflow-wrap: anywhere; }
-.reader .embed-file:hover, .reader .embed-file:active, .editor-embeds .embed-file:hover, .editor-embeds .embed-file:active { background: var(--pill-active); }
+.reader .embed-file, .editor-blocks .embed-file { display: inline-flex; align-items: center; max-width: 100%; padding: 11px 15px; border-radius: 12px; background: var(--pill); color: var(--text); font-size: 15px; line-height: 1.35; text-decoration: none; overflow-wrap: anywhere; }
+.reader .embed-file:hover, .reader .embed-file:active, .editor-blocks .embed-file:hover, .editor-blocks .embed-file:active { background: var(--pill-active); }
 .embed-remove { position: absolute; z-index: 2; top: 8px; right: 8px; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: rgba(20, 20, 20, .62); color: #fff; box-shadow: 0 2px 8px rgba(0, 0, 0, .22); }
 .embed-remove .ic { width: 17px; height: 17px; stroke-width: 2.2; }
 .embed-remove:hover, .embed-remove:active { background: rgba(20, 20, 20, .82); }

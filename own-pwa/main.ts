@@ -36,10 +36,8 @@ let flushEditor: (() => Promise<void>) | null = null;
 const expanded = new Set<string>();
 /** Object URL'ы медиа-embed'ов текущего экрана (ревокаем при перерисовке/уходе). */
 const embedUrls: string[] = [];
-/** Промис гидратации embed'ов текущего экрана чтения (чтобы доскроллить до нового вложения). */
+/** Промис гидратации embed'ов текущего экрана (чтение или редактор) — чтобы доскроллить до нового вложения. */
 let embedDone: Promise<void> = Promise.resolve();
-/** Пути вложений текущего редактора: в textarea их токенов нет, в ядро уходят через composeBody(). */
-let editorEmbeds: string[] = [];
 /** Однократный автофокус #title для только что созданной заметки. */
 let focusTitleOnce = false;
 
@@ -117,17 +115,33 @@ function visibleNotes(): Note[] {
   return kind === 'notes' ? core.list() : core.filter(kind);
 }
 
-/** Уникальные пути вложений из ![[path]] / ![[path|алиас]] в порядке появления. */
-function embedPaths(body: string): string[] {
-  const out: string[] = [];
-  for (const m of body.matchAll(/!\[\[([^\]|\n]+?)(?:\|[^\]\n]+?)?\]\]/g)) {
-    const path = m[1].trim();
-    if (path && !out.includes(path)) out.push(path);
+/** Блоки редактора: текст (textarea) и вложение (нередактируемая карточка) в порядке note.body. */
+type EditBlock = { type: 'text'; text: string } | { type: 'embed'; path: string };
+
+/** Разобрать note.body на чередующиеся текстовые блоки и embed-токены (порядок сохраняется). */
+function parseBlocks(body: string): EditBlock[] {
+  const blocks: EditBlock[] = [];
+  const re = /!\[\[([^\]|\n]+?)(?:\|[^\]\n]+?)?\]\]/g;
+  let last = 0;
+  let had = false;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(body))) {
+    let text = body.slice(last, m.index);
+    // Ровно один перевод строки у токена — разделитель блоков; остальные остаются в тексте.
+    if (had && text.startsWith('\n')) text = text.slice(1);
+    if (text.endsWith('\n')) text = text.slice(0, -1);
+    blocks.push({ type: 'text', text });
+    blocks.push({ type: 'embed', path: m[1].trim() });
+    last = m.index + m[0].length;
+    had = true;
   }
-  return out;
+  let tail = body.slice(last);
+  if (had && tail.startsWith('\n')) tail = tail.slice(1);
+  blocks.push({ type: 'text', text: tail });
+  return blocks;
 }
 
-/** Текст заметки для textarea: без embed-токенов; embed-only строки и лишние пустые строки убираются. */
+/** Текст заметки для сниппетов: без embed-токенов; embed-only строки и лишние пустые строки убираются. */
 function plainBody(body: string): string {
   const out: string[] = [];
   for (const line of body.split('\n')) {
@@ -139,15 +153,16 @@ function plainBody(body: string): string {
   return out.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\n+$/, '');
 }
 
-/** Тело для ядра: видимый текст + недостающие embed-токены в конец (ручные ![[...]] в тексте не дублируются). */
-function composeBody(text: string, embeds: readonly string[]): string {
-  let out = text;
-  for (const path of embeds) {
-    const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (new RegExp('!\\[\\[' + escaped + '(?:\\|[^\\]\\n]*)?\\]\\]').test(out)) continue;
-    out = appendEmbed(out, path);
+/** Markdown из DOM редактора: textarea-блоки и embed-блоки строго в их текущем порядке. */
+function readEditorBlocks(): string {
+  const root = app.querySelector<HTMLElement>('#editor-blocks');
+  if (!root) return '';
+  const parts: string[] = [];
+  for (const child of root.children) {
+    if (child instanceof HTMLTextAreaElement) parts.push(child.value);
+    else if (child instanceof HTMLElement && child.classList.contains('embed')) parts.push(`![[${child.dataset.embed ?? ''}]]`);
   }
-  return out;
+  return parts.join('\n');
 }
 
 /** Подпись строки заметки в дереве: сниппет текста без разметки/embed-токенов, иначе «Пустая заметка · дата». */
@@ -269,31 +284,31 @@ function renderReader(note: Note): void {
 /* ───────────────────────── редактор ───────────────────────── */
 
 function renderEditor(note: Note): void {
-  editorEmbeds = embedPaths(note.body);
+  const blocksHtml = parseBlocks(note.body).map((block) => block.type === 'embed'
+    ? `<div class="embed" data-embed="${esc(block.path)}"></div>`
+    : `<textarea class="edit-text" rows="1" placeholder="Пиши здесь…" aria-label="Текст заметки">${esc(block.text)}</textarea>`).join('');
   app.innerHTML = `
     ${topBarHtml(true)}
     <main class="editor">
       <input id="title" value="${esc(note.title)}" placeholder="Название" aria-label="Название" enterkeyhint="done" />
       <div class="editor-status"><span class="sub" id="status">Сохранено локально</span></div>
-      <textarea id="body" rows="1" placeholder="Пиши здесь…" aria-label="Текст заметки">${esc(plainBody(note.body))}</textarea>
-      <section class="editor-embeds" id="editor-embeds" aria-label="Вложения в заметке" hidden></section>
+      <div class="editor-blocks" id="editor-blocks" role="group" aria-label="Текст и вложения заметки">${blocksHtml}</div>
     </main>
     <input type="file" id="attach-input" accept="video/*,image/*" hidden />
     ${dockHtml(1)}`;
   bindTop();
   bindDock();
   const title = app.querySelector<HTMLInputElement>('#title')!;
-  const body = app.querySelector<HTMLTextAreaElement>('#body')!;
+  const root = app.querySelector<HTMLElement>('#editor-blocks')!;
   const status = app.querySelector<HTMLSpanElement>('#status')!;
   const attachInput = app.querySelector<HTMLInputElement>('#attach-input')!;
   const save = async () => {
     const path = activePath;
     if (!path || !core.get(path)) return;
-    await core.update(path, { title: title.value.trim() || 'Без названия', body: composeBody(body.value, editorEmbeds) });
-    if (!body.isConnected || activePath !== path || reading) return;
+    await core.update(path, { title: title.value.trim() || 'Без названия', body: readEditorBlocks() });
+    if (!root.isConnected || activePath !== path || reading) return;
     status.textContent = 'Сохранено локально';
     status.className = 'sub ok';
-    void refreshEditorEmbeds();
   };
   const changed = () => {
     clearTimeout(saveTimer);
@@ -303,7 +318,13 @@ function renderEditor(note: Note): void {
   };
   flushEditor = async () => { clearTimeout(saveTimer); await save(); };
   title.addEventListener('input', changed);
-  body.addEventListener('input', () => { changed(); autoGrow(body); });
+  root.addEventListener('input', (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLTextAreaElement)) return;
+    changed();
+    autoGrow(target);
+  });
+  for (const area of root.querySelectorAll<HTMLTextAreaElement>('textarea')) autoGrow(area);
   app.querySelector('#save')!.addEventListener('click', async () => {
     try { await flushEditor?.(); } catch (error) { alert(errorText(error)); return; }
     if (!activePath || !core.get(activePath)) return;
@@ -316,8 +337,8 @@ function renderEditor(note: Note): void {
     attachInput.value = '';
     if (file) void attachFile(file);
   });
-  void refreshEditorEmbeds();
-  autoGrow(body);
+  embedDone = hydrateEmbeds(root);
+  void embedDone;
   if (focusTitleOnce) {
     focusTitleOnce = false;
     title.focus();
@@ -863,7 +884,7 @@ async function hydrateEmbeds(container: HTMLElement): Promise<void> {
     button.setAttribute('aria-label', `Удалить вложение ${name}`);
     button.title = 'Удалить вложение';
     button.innerHTML = icons.x;
-    button.addEventListener('click', (event) => { event.preventDefault(); event.stopPropagation(); void removeEmbed(path); });
+    button.addEventListener('click', (event) => { event.preventDefault(); event.stopPropagation(); void removeEmbed(path, el); });
     el.appendChild(button);
   }
   // 2) Асинхронно: медиа / заглушка (в .embed-body, чтобы не затереть кнопку).
@@ -917,27 +938,42 @@ function stripEmbeds(body: string, path: string): string {
   return out.join('\n').replace(/\n{3,}/g, '\n\n');
 }
 
-/** Удалить вложение из текущей заметки (все вхождения embed) + blob, если на путь больше никто не ссылается. */
-async function removeEmbed(path: string): Promise<void> {
+/** Удалить вложение: в чтении — все вхождения пути; в редакторе — только нажатый embed-блок. Blob — если ссылок не осталось. */
+async function removeEmbed(path: string, block?: Element | null): Promise<void> {
   const notePath = activePath;
   if (!notePath || !core.get(notePath)) return;
   const name = path.split('/').pop() || path;
   if (!(await uiAsk(`Удалить вложение «${name}»?`, { okText: 'Удалить', danger: true }))) return;
   try {
     if (!reading) {
-      // Редактор: путь из editorEmbeds + ручные ![[path]] из textarea; сохраняем и обновляем превью.
-      const bodyEl = app.querySelector<HTMLTextAreaElement>('#body');
-      if (!bodyEl || !bodyEl.isConnected) return;
-      const idx = editorEmbeds.indexOf(path);
-      const stripped = stripEmbeds(bodyEl.value, path);
-      if (idx < 0 && stripped === bodyEl.value) return;
-      if (idx >= 0) editorEmbeds.splice(idx, 1);
-      if (stripped !== bodyEl.value) {
-        bodyEl.value = stripped;
-        bodyEl.dispatchEvent(new Event('input', { bubbles: true }));
+      // Редактор: убираем ровно этот блок вложения; соседние текстовые блоки склеиваем через перевод строки.
+      const root = app.querySelector<HTMLElement>('#editor-blocks');
+      let embedEl: HTMLElement | null = block instanceof HTMLElement && block.classList.contains('embed') && block.isConnected ? block : null;
+      if (!embedEl && root) {
+        for (const child of root.children) {
+          if (child instanceof HTMLElement && child.classList.contains('embed') && child.dataset.embed === path) { embedEl = child; break; }
+        }
       }
+      if (!root || !embedEl) return;
+      const prev = embedEl.previousElementSibling;
+      const next = embedEl.nextElementSibling;
+      let merged: HTMLTextAreaElement | null = null;
+      if (prev instanceof HTMLTextAreaElement) merged = prev;
+      if (next instanceof HTMLTextAreaElement) {
+        if (merged) { merged.value = `${merged.value}\n${next.value}`; next.remove(); }
+        else merged = next;
+      }
+      embedEl.remove();
+      if (!merged) {
+        merged = document.createElement('textarea');
+        merged.className = 'edit-text';
+        merged.rows = 1;
+        merged.placeholder = 'Пиши здесь…';
+        merged.setAttribute('aria-label', 'Текст заметки');
+        root.appendChild(merged);
+      }
+      autoGrow(merged);
       await flushEditor?.();
-      await refreshEditorEmbeds();
     } else {
       // Чтение: обновляем body в ядре, перерисовываем чтение и возвращаем прежний scroll.
       const note = core.get(notePath);
@@ -961,25 +997,6 @@ async function removeEmbed(path: string): Promise<void> {
   }
 }
 
-/** Превью вложений в редакторе: собираем ![[...]] из текста и гидратируем в #editor-embeds. */
-function refreshEditorEmbeds(): Promise<void> {
-  const box = app.querySelector<HTMLElement>('#editor-embeds');
-  const body = app.querySelector<HTMLTextAreaElement>('#body');
-  if (!box || !body) return Promise.resolve();
-  autoGrow(body);
-  releaseEmbeds();
-  const paths = [...editorEmbeds];
-  for (const path of embedPaths(body.value)) if (!paths.includes(path)) paths.push(path);
-  if (!paths.length) {
-    box.hidden = true;
-    box.innerHTML = '';
-    return Promise.resolve();
-  }
-  box.hidden = false;
-  box.innerHTML = paths.map((path) => `<div class="embed" data-embed="${esc(path)}"></div>`).join('');
-  return hydrateEmbeds(box);
-}
-
 function appendEmbed(body: string, path: string): string {
   const sep = body.length && !body.endsWith('\n') ? '\n' : '';
   return `${body}${sep}![[${path}]]\n`;
@@ -987,7 +1004,8 @@ function appendEmbed(body: string, path: string): string {
 
 /**
  * Вложение из любого пикера (#attach в редакторе; плашки «Фото/Видео/Файл» у FAB):
- * в текущую заметку — в редакторе дописываем в #body, в чтении сохраняем и перерисовываем;
+ * в редакторе — добавляем embed-блок в конец и новый пустой текстовый блок под ним;
+ * в чтении — сохраняем и переходим в редактор с фокусом в текстовом блоке под вложением;
  * если открытой заметки нет — создаём новую и вкладываем туда.
  */
 async function attachFile(file: File): Promise<void> {
@@ -1008,14 +1026,24 @@ async function attachFile(file: File): Promise<void> {
       return;
     }
     if (!reading) {
-      const body = app.querySelector<HTMLTextAreaElement>('#body');
-      if (body && body.isConnected && flushEditor) {
-        if (!editorEmbeds.includes(ref.path)) editorEmbeds.push(ref.path);
+      const root = app.querySelector<HTMLElement>('#editor-blocks');
+      if (root && root.isConnected && flushEditor) {
+        // Вложение — в конец: после последнего текстового блока + новый пустой блок под ним (чтобы печатать ниже).
+        const embedEl = document.createElement('div');
+        embedEl.className = 'embed';
+        embedEl.dataset.embed = ref.path;
+        const tail = document.createElement('textarea');
+        tail.className = 'edit-text';
+        tail.rows = 1;
+        tail.placeholder = 'Пиши здесь…';
+        tail.setAttribute('aria-label', 'Текст заметки');
+        root.append(embedEl, tail);
+        autoGrow(tail);
+        await hydrateEmbeds(root);
         await flushEditor();
-        await refreshEditorEmbeds();
-        await settleMedia(app.querySelector('#editor-embeds') ?? app);
-        focusBodyEnd(body);
-        app.querySelector<HTMLElement>('#editor-embeds .embed:last-child')?.scrollIntoView({ block: 'nearest' });
+        await settleMedia(root);
+        focusBodyEnd(tail);
+        embedEl.scrollIntoView({ block: 'nearest' });
         return;
       }
       const note = core.get(path);
@@ -1024,16 +1052,22 @@ async function attachFile(file: File): Promise<void> {
       render();
       return;
     }
-    // Режим чтения: вкладываем в заметку и переходим в редактор — можно сразу печатать дальше.
+    // Режим чтения: вкладываем в заметку и переходим в редактор — можно сразу печатать под вложением.
     const note = core.get(path);
     if (!note) return;
     await core.update(path, { title: note.title, body: appendEmbed(note.body, ref.path) });
     reading = false;
     render();
-    const editorBody = app.querySelector<HTMLTextAreaElement>('#body');
-    if (editorBody) focusBodyEnd(editorBody);
-    await settleMedia(app.querySelector('#editor-embeds') ?? app);
-    app.querySelector<HTMLElement>('#editor-embeds .embed:last-child')?.scrollIntoView({ block: 'nearest' });
+    const root = app.querySelector<HTMLElement>('#editor-blocks');
+    await embedDone;
+    await settleMedia(root ?? app);
+    const areas = root ? [...root.querySelectorAll<HTMLTextAreaElement>('.edit-text')] : [];
+    const tail = areas[areas.length - 1];
+    if (tail) focusBodyEnd(tail);
+    if (root) {
+      const embeds = [...root.querySelectorAll<HTMLElement>('.embed')];
+      embeds[embeds.length - 1]?.scrollIntoView({ block: 'nearest' });
+    }
   } catch (error) {
     const status = app.querySelector<HTMLSpanElement>('#status');
     if (status && status.isConnected) { status.textContent = 'Не удалось добавить вложение'; status.className = 'sub err'; }
