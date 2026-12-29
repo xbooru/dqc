@@ -36,8 +36,8 @@ h1, h2, h3, h4, h5, h6, p { margin-top: 0; }
 .spacer { flex: 1; }
 
 /* ── верхняя панель: только иконки ── */
-.note-top { display: flex; align-items: center; gap: 4px; padding: calc(env(safe-area-inset-top, 0px) + 6px) 8px 0; }
-.icon-btn { width: 44px; height: 44px; flex: 0 0 auto; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text); }
+.note-top { position: sticky; top: 0; z-index: 15; display: flex; align-items: center; gap: 4px; padding: calc(env(safe-area-inset-top, 0px) + 6px) 8px 0; background: var(--bg); }
+.icon-btn { width: 48px; height: 48px; flex: 0 0 auto; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text); }
 .icon-btn:hover, .icon-btn:active { background: var(--hover); }
 .icon-btn:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .note-top .ic, .menu-row .ic, .pill-btn .ic, .round-btn .ic, .dock-search .ic { stroke-width: 2; }
@@ -77,7 +77,7 @@ h1, h2, h3, h4, h5, h6, p { margin-top: 0; }
 /* ── плашки «+» над FAB: Заметка / Фото / Видео / Файл ── */
 .new-scrim { position: fixed; inset: 0; z-index: 24; background: rgba(0, 0, 0, .16); }
 .new-chips { position: fixed; z-index: 25; right: max(15px, calc(50% - 365px)); bottom: calc(env(safe-area-inset-bottom, 0px) + 20px + 56px + 14px); display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
-.new-chip { display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 18px 0 14px; border: 0; border-radius: 23px; background: var(--accent); color: var(--on-accent); font-size: 16px; font-weight: 500; line-height: 1; box-shadow: var(--shadow-float); animation: chip-in .2s ease both; animation-delay: calc(var(--i, 0) * 35ms); }
+.new-chip { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 18px 0 14px; border: 0; border-radius: 24px; background: var(--accent); color: var(--on-accent); font-size: 16px; font-weight: 500; line-height: 1; box-shadow: var(--shadow-float); animation: chip-in .2s ease both; animation-delay: calc(var(--i, 0) * 35ms); }
 .new-chip .ic { width: 21px; height: 21px; stroke-width: 2; color: var(--on-accent); }
 .new-chip:hover, .new-chip:active { background: #8a63ee; }
 .new-chip:focus-visible { outline-offset: 2px; }
@@ -90,7 +90,7 @@ body.new-menu-open .fab { z-index: 26; }
 .editor input { width: 100%; background: transparent; border: 0; outline: none; padding: 0; margin: 4px 0 0; font-size: 30px; font-weight: 700; line-height: 1.25; letter-spacing: -.015em; color: #000; }
 .editor input::placeholder, .editor textarea::placeholder { color: var(--faint); opacity: 1; }
 .editor-status { min-height: 18px; margin: 6px 0 14px; }
-.sub { color: var(--muted); font-size: 11px; }
+.sub { color: var(--muted); font-size: 12px; }
 .sub.ok { color: var(--muted); }
 .editor textarea { flex: 0 0 auto; width: 100%; height: auto; min-height: 28px; overflow: hidden; resize: none; background: transparent; border: 0; outline: none; padding: 0; margin: 0; font-size: 18px; line-height: 1.55; color: var(--text); }
 .sub.err { color: var(--danger); }
@@ -113,6 +113,7 @@ audio.embed-media { height: 44px; }
 .embed-remove .ic { width: 17px; height: 17px; stroke-width: 2.2; }
 .embed-remove:hover, .embed-remove:active { background: rgba(20, 20, 20, .82); }
 .embed-remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.embed-remove::after { content: ''; position: absolute; inset: -5px; border-radius: 50%; }
 
 /* ── пустое хранилище ── */
 .empty-vault { padding: 120px var(--pad); text-align: center; color: var(--muted); }
@@ -145,6 +146,8 @@ audio.embed-media { height: 44px; }
 .drawer-list .row-more .ic { width: 18px; height: 18px; }
 .drawer-list .row-more:hover, .drawer-list .row-more.on { background: rgba(0, 0, 0, .06); color: var(--text); }
 .drawer-list .row-more:focus-visible { outline-offset: -2px; }
+.drawer-list .row-more { position: relative; }
+.drawer-list .row-more::after { content: ''; position: absolute; inset: -5px; }
 .drawer-empty { padding: 10px 16px; color: var(--muted); font-size: 14px; }
 .drawer-foot { position: relative; display: flex; align-items: center; gap: 10px; padding: 10px 14px calc(env(safe-area-inset-bottom, 0px) + 18px); }
 .pill-btn, .round-btn { height: 52px; border: 0; background: var(--pill); color: #000; box-shadow: 0 2px 9px rgba(0, 0, 0, .10), 0 1px 2px rgba(0, 0, 0, .06); }
@@ -165,11 +168,12 @@ audio.embed-media { height: 44px; }
 .kind .ic { width: 20px; height: 20px; color: var(--muted); }
 .kind.on { background: #fff; }
 .kind.on .ic { color: var(--accent); }
+.pop-item, .kind { min-height: 48px; }
 
 /* ── меню «Ещё» ── */
 .more-scrim { position: fixed; inset: 0; z-index: 22; background: transparent; }
 .more-menu { position: fixed; z-index: 23; top: calc(env(safe-area-inset-top, 0px) + 8px); right: max(10px, calc(50% - 370px)); width: min(248px, calc(100vw - 20px)); padding: 6px 0; background: var(--pill); border-radius: 22px; box-shadow: var(--shadow-menu); }
-.menu-row { display: flex; align-items: center; gap: 14px; width: 100%; padding: 12px 20px; border: 0; background: transparent; color: #000; font-size: 16px; font-weight: 500; line-height: 1.35; text-align: left; }
+.menu-row { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 48px; padding: 8px 20px; border: 0; background: transparent; color: #000; font-size: 16px; font-weight: 500; line-height: 1.35; text-align: left; }
 .menu-row .ic { width: 22px; height: 22px; }
 .menu-row:hover, .menu-row:active { background: rgba(0, 0, 0, .05); }
 .menu-row:focus-visible { outline-offset: -2px; }
@@ -201,6 +205,8 @@ audio.embed-media { height: 44px; }
 /* ── свои confirm/prompt-диалоги (поверх drawer/more/search/плашек) ── */
 .ask { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(0, 0, 0, .32); }
 .ask { animation: ask-fade .16s ease both; }
+/* На телефоне с открытой клавиатурой поле ввода уводит карточку под клавиатуру — поднимаем её к верху. */
+@media (pointer: coarse) { .ask:has(.ask-input:focus) { align-items: flex-start; padding-top: 16px; } }
 .ask-card { width: min(340px, 100%); max-height: calc(100dvh - 48px); overflow-y: auto; padding: 20px 18px 14px; background: #fff; border-radius: 20px; box-shadow: var(--shadow-menu); animation: ask-pop .18s cubic-bezier(.2, .8, .2, 1) both; }
 @keyframes ask-fade { from { opacity: 0; } }
 @keyframes ask-pop { from { opacity: 0; transform: translateY(8px) scale(.97); } }

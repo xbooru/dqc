@@ -231,7 +231,7 @@ function topBarHtml(editing = false): string {
 
 function dockHtml(tabs: number): string {
   return `<div class="dock" role="toolbar" aria-label="Вкладки и поиск">
-      <span class="tab-count" role="img" aria-label="Открыто вкладок: ${tabs}" title="Открыто вкладок: ${tabs}"><span>${tabs}</span></span>
+      ${tabs > 0 ? `<span class="tab-count" role="img" aria-label="Открыто вкладок: ${tabs}" title="Открыто вкладок: ${tabs}"><span>${tabs}</span></span>` : ''}
       <button class="dock-search" id="search-open" aria-label="Поиск" title="Поиск">${icons.search}</button>
     </div>
     <button class="fab" id="new" aria-label="Создать" title="Создать" aria-haspopup="menu">${newMenuOpen ? icons.x : icons.plus}</button>`;
