@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Lava Own v0.7.1 — e2e smoke: чтение/редактор/поиск/SW, папки, вложения, #edit/удаление, живые заметки (playwright-core + Chrome).
+ * Lava Own v0.9 — e2e smoke: чтение/редактор/поиск/SW, папки, вложения, #edit/удаление, живые заметки (playwright-core + Chrome).
  *
  * Запуск из корня репозитория:
  *   node tests/own-pwa/smoke.mjs [--out <dir>]
@@ -22,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..', '..');
-const HELP = 'Lava Own v0.7.1 e2e smoke\n\n  node tests/own-pwa/smoke.mjs [--out <dir>]\n\n  --out <dir>  каталог отчётов и screens/ (по умолчанию tests/own-pwa)\n  -h, --help   эта справка\n\n  env: OWN_DIST, OWN_CHROME, OWN_PLAYWRIGHT (необязательно)\n';
+const HELP = 'Lava Own v0.9 e2e smoke\n\n  node tests/own-pwa/smoke.mjs [--out <dir>]\n\n  --out <dir>  каталог отчётов и screens/ (по умолчанию tests/own-pwa)\n  -h, --help   эта справка\n\n  env: OWN_DIST, OWN_CHROME, OWN_PLAYWRIGHT (необязательно)\n';
 const argv = process.argv.slice(2);
 if (argv.includes('--help') || argv.includes('-h')) { console.log(HELP); process.exit(0); }
 let outArg = null;
@@ -143,13 +143,29 @@ async function waitNewEditor(page) {
   }, undefined, { timeout: T.action });
   await page.locator('#title').waitFor({ state: 'visible' });
 }
+const editorAreas = (page) => page.locator('#editor-blocks textarea.edit-text');
+async function editorText(page) {
+  return (await editorAreas(page).evaluateAll((els) => els.map((e) => e.value).filter((v) => v !== ''))).join('\n').replace(/\n+$/, '');
+}
+async function fillEditor(page, text) {
+  const areas = editorAreas(page);
+  if (await areas.count() === 0) throw new Error('нет textarea.edit-text');
+  await areas.first().fill(text);
+}
+async function focusInfo(page) {
+  return page.evaluate(() => {
+    const a = document.activeElement;
+    const ok = !!a && !!a.matches && a.matches('#editor-blocks textarea.edit-text');
+    return { id: ok ? 'body' : (a?.id || ''), ok, end: ok ? a.selectionEnd : -1, len: ok ? a.value.length : -1 };
+  });
+}
 async function createViaUI(page, title, body) {
   await page.locator('#new').click();
   await page.locator('#new-chips').waitFor({ state: 'visible' });
   await page.locator('#new-note').click();
   await waitNewEditor(page);
   await page.locator('#title').fill(title);
-  await page.locator('#body').fill(body);
+  await fillEditor(page, body);
   await waitSaved(page);
 }
 async function saveToReading(page) {
@@ -169,7 +185,7 @@ async function openDrawer(page) {
   await page.locator('#menu').click();
   await page.locator('#drawer').waitFor({ state: 'visible' });
 }
-/** Свой модал #ask: info = {type,message,defaultValue,okText,danger,cancelText,role,ariaModal}; value для prompt. */
+/** Свой модал #ask: confirm / prompt (#ask-input) / choice (.ask-list .ask-radio); value для prompt или data-value радио. */
 async function dialogAction(page, action, { accept = true, value } = {}) {
   await action();
   const ask = page.locator('#ask');
@@ -177,12 +193,14 @@ async function dialogAction(page, action, { accept = true, value } = {}) {
   const info = await page.evaluate(() => {
     const host = document.querySelector('#ask');
     const input = document.querySelector('#ask-input');
+    const radios = [...document.querySelectorAll('#ask .ask-radio')];
     const ok = document.querySelector('#ask-ok');
     const cancel = document.querySelector('#ask-cancel');
     return {
-      type: input ? 'prompt' : 'confirm',
+      type: radios.length ? 'choice' : input ? 'prompt' : 'confirm',
       message: (document.querySelector('#ask-text')?.textContent || '').trim(),
-      defaultValue: input?.value ?? '',
+      defaultValue: input?.value ?? radios.find((r) => r.classList.contains('on'))?.dataset.value ?? '',
+      choices: radios.map((r) => ({ value: r.dataset.value ?? '', label: (r.textContent || '').trim(), checked: r.classList.contains('on') })),
       okText: (ok?.textContent || '').trim(),
       danger: !!ok?.classList.contains('danger'),
       primary: !!ok?.classList.contains('primary'),
@@ -193,6 +211,7 @@ async function dialogAction(page, action, { accept = true, value } = {}) {
     };
   });
   if (info.type === 'prompt' && accept && value !== undefined) await page.locator('#ask-input').fill(String(value));
+  if (info.type === 'choice' && accept && value !== undefined) await page.locator(`#ask .ask-radio[data-value="${String(value).replace(/"/g, '\\"')}"]`).click();
   if (accept) await page.locator('#ask-ok').click();
   else await page.locator('#ask-cancel').click();
   await ask.waitFor({ state: 'detached', timeout: T.confirm });
@@ -278,7 +297,7 @@ async function firstLoad({ page }) {
   const from = requests.length;
   if (!await step('старт сразу в чтении: #app .reader, без #body, заголовок и текст welcome', async () => {
     await go(page);
-    eq(await page.locator('#body').count(), 0, '#body в режиме чтения');
+    eq(await page.locator('#editor-blocks').count(), 0, '#body в режиме чтения');
     const h1 = await text(page, '#app .reader h1');
     eq(h1, 'Добро пожаловать', 'заголовок чтения');
     assert((await text(page, '#app .reader')).includes('Это ваше хранилище Lava'), 'текст welcome не найден');
@@ -351,7 +370,7 @@ async function createReload({ page }) {
     await page.locator('#new-chips').waitFor({ state: 'visible' });
     await page.locator('#new-note').click();
     await waitNewEditor(page);
-    for (const sel of ['#title', '#body', '#status', '#save', '#attach', '#menu', '#more']) assert(await page.locator(sel).isVisible(), `${sel} не виден`);
+    for (const sel of ['#title', '#editor-blocks', '#status', '#save', '#attach', '#menu', '#more']) assert(await page.locator(sel).isVisible(), `${sel} не виден`);
     assert(await page.locator('#attach-input').evaluate((el) => el.type === 'file' && el.hidden && el.accept === 'video/*,image/*'), '#attach-input не hidden file video/*,image/*');
     eq(await page.locator('#save').getAttribute('aria-label'), 'Готово', 'aria-label #save');
     eq(await page.locator('#save').getAttribute('title'), 'Готово', 'title #save');
@@ -363,11 +382,11 @@ async function createReload({ page }) {
 
   if (!await step(`ввод уникальных title/body (${word}) → статус «Сохранено» (IndexedDB)`, async () => {
     await page.locator('#title').fill(word);
-    await page.locator('#body').fill(body);
+    await fillEditor(page, body);
     await waitSaved(page);
     const status = await text(page, '#status');
     eq(await page.locator('#title').inputValue(), word, 'значение #title');
-    eq(await page.locator('#body').inputValue(), body, 'значение #body');
+    eq(await editorText(page), body, 'значение #body');
     return `«${status}» · ${word}`;
   })) return;
 
@@ -376,7 +395,7 @@ async function createReload({ page }) {
   await step('online reload → снова чтение; заголовок и текст из IndexedDB на месте', async () => {
     await page.reload({ waitUntil: 'load' });
     await page.locator('#app .reader').waitFor({ state: 'visible' });
-    eq(await page.locator('#body').count(), 0, '#body после reload');
+    eq(await page.locator('#editor-blocks').count(), 0, '#body после reload');
     eq(await text(page, '#app .reader h1'), word, 'H1 после reload');
     assert((await text(page, '#app .reader')).includes('автосохранение и reload'), 'текст тела не найден в .reader');
     return 'reload → .reader: H1 и текст совпали';
@@ -413,7 +432,8 @@ async function moreEditDelete({ page }) {
     assert(await page.locator('#more-scrim').isVisible(), '#more-scrim не виден');
     eq(await page.locator('#delete').getAttribute('role'), 'menuitem', 'role #delete');
     assert(await page.locator('#delete').evaluate((el) => el.classList.contains('danger')), '#delete без класса danger');
-    return 'Редактировать | Переименовать · Переместить · Найти | Удалить файл (.danger)';
+    eq((await page.locator('#more-search').innerText()).trim(), 'Искать везде', 'подпись #more-search');
+    return 'Редактировать | Переименовать · Переместить · Искать везде | Удалить файл (.danger)';
   })) return;
 
   await step('скриншот more.png', () => shot(page, 'more'));
@@ -422,7 +442,7 @@ async function moreEditDelete({ page }) {
     await page.locator('#mode').click();
     await page.locator('#title').waitFor({ state: 'visible' });
     eq(await page.locator('#more-menu').count(), 0, '#more-menu после #mode');
-    eq(await page.locator('#body').inputValue(), bodyB, 'body B в редакторе');
+    eq(await editorText(page), bodyB, 'body B в редакторе');
     await page.locator('#more').click();
     await page.locator('#mode').waitFor({ state: 'visible' });
     eq(await page.locator('#mode').getAttribute('aria-label'), 'Чтение', 'aria-label #mode в редакторе');
@@ -432,14 +452,14 @@ async function moreEditDelete({ page }) {
   })) return;
 
   if (!await step('правка текста → #more → #mode (сохраняет) → чтение с обновлённым текстом', async () => {
-    await page.locator('#body').fill(bodyB2);
+    await fillEditor(page, bodyB2);
     const pending = await text(page, '#status');
     await page.locator('#more').click();
     await page.locator('#mode').waitFor({ state: 'visible' });
     eq(await page.locator('#mode').getAttribute('aria-label'), 'Чтение', 'label перед сохранением');
     await page.locator('#mode').click();
     await page.locator('#app .reader').waitFor({ state: 'visible' });
-    eq(await page.locator('#body').count(), 0, '#body после выхода в чтение');
+    eq(await page.locator('#editor-blocks').count(), 0, '#body после выхода в чтение');
     const txt = await text(page, '#app .reader');
     assert(txt.includes('Обновлённый через «Ещё» текст'), 'обновлённый текст не виден в .reader');
     assert(txt.includes(B), 'заголовок B пропал из .reader');
@@ -593,7 +613,7 @@ async function drawerFlow({ page }) {
 
 async function searchFlow({ page }) {
   const word = 'zephyr' + RUN;
-  const body = `# ${word}\n\nУникальный текст поиска ${word}.`;
+  const body = `# ${word}\n\nУникальный текст поиска ${word}.\n\n![[attachments/clip.mp4]]`;
   if (!await step('подготовка: заметка с уникальным словом; #search-open → #search-screen, поле пустое, 2 результата', async () => {
     await go(page);
     await createViaUI(page, word, body);
@@ -614,8 +634,12 @@ async function searchFlow({ page }) {
     await page.waitForFunction(() => document.querySelectorAll('.search-result[data-path]').length === 1, undefined, { timeout: T.action });
     eq(await page.locator('.search-result[data-path]').count(), 1, 'количество результатов');
     eq(await text(page, '.search-result-title'), word, 'найденная заметка');
+    const snippet = await page.locator('.search-result-snippet').evaluate((el) => ({ html: el.innerHTML, text: el.textContent || '' }));
+    assert(snippet.html.includes(`<mark>${word}</mark>`), `сниппет без <mark>${word}</mark>: ${snippet.html}`);
+    assert(snippet.text.includes('Уникальный текст поиска'), `сниппет без текста: ${snippet.text}`);
+    assert(!snippet.html.includes('![[') && !snippet.text.includes('attachments/'), `embed-токен в сниппете: ${snippet.html}`);
     assert(await page.locator('#search-clear').isVisible(), '#search-clear не появился после ввода');
-    return `${word.length} символов → 1 результат «${word}»`;
+    return `${word.length} символов → 1 результат «${word}»; сниппет с <mark>${word}</mark>, без ![[...]]`;
   })) return;
 
   await step('скриншот search.png', () => shot(page, 'search'));
@@ -635,7 +659,7 @@ async function searchFlow({ page }) {
       await page.locator('.search-result[data-path]').click();
       await page.locator('#search-screen').waitFor({ state: 'hidden' });
       await page.locator('#app .reader').waitFor({ state: 'visible' });
-      eq(await page.locator('#body').count(), 0, '#body после перехода из поиска');
+      eq(await page.locator('#editor-blocks').count(), 0, '#body после перехода из поиска');
       eq(await text(page, '#app .reader h1'), word, 'заголовок открытой заметки');
       assert((await text(page, '#app .reader')).includes('Уникальный текст поиска'), 'тело найденной заметки не видно');
       return 'поиск → чтение найденной заметки';
@@ -756,7 +780,7 @@ async function desktopRead({ page }) {
   if (!await step('desktop 1440×900: старт в чтении, .reader и h1 «Добро пожаловать», без #body', async () => {
     await go(page);
     eq(await text(page, '#app .reader h1'), 'Добро пожаловать', 'заголовок');
-    eq(await page.locator('#body').count(), 0, '#body в чтении');
+    eq(await page.locator('#editor-blocks').count(), 0, '#body в чтении');
     return 'h1 «Добро пожаловать»';
   })) return;
   await step('desktop: белый фон, .ic, #app ≤ 760px, нет горизонтального скролла', async () => {
@@ -796,7 +820,7 @@ async function desktopFlow({ page }) {
     await page.locator('#mode').waitFor({ state: 'visible' });
     await page.locator('#mode').click();
     await page.locator('#title').waitFor({ state: 'visible' });
-    eq(await page.locator('#body').count(), 1, '#body в редакторе');
+    eq(await page.locator('#editor-blocks').count(), 1, '#body в редакторе');
     return '#more-scrim → закрыто; #mode → редактор';
   })) return;
 
@@ -881,13 +905,13 @@ async function treeFlow({ page }) {
     await page.locator('#folder-new-note').click();
     await waitNewEditor(page);
     const fresh = await page.evaluate(() => {
-      const t = document.querySelector('#title'); const b = document.querySelector('#body');
+      const t = document.querySelector('#title'); const b = document.querySelector('#editor-blocks textarea.edit-text');
       return { body: b.value, active: document.activeElement?.id, start: t.selectionStart, end: t.selectionEnd, len: t.value.length };
     });
     eq(fresh.body, '', '#body новой заметки в папке должен быть пустым');
     eq(fresh.active, 'title', 'фокус #title новой заметки в папке'); eq(fresh.start, 0, 'selectionStart'); eq(fresh.end, fresh.len, 'выделен весь title');
     await page.locator('#title').fill(alpha);
-    await page.locator('#body').fill(`# ${alpha}\n\nПервая заметка в Projects.`);
+    await fillEditor(page, `# ${alpha}\n\nПервая заметка в Projects.`);
     await saveToReading(page);
     await openDrawer(page);
     const note = page.locator(`#drawer-list .note[data-path="${pAlpha}"]`);
@@ -905,7 +929,7 @@ async function treeFlow({ page }) {
     await page.locator('#folder-new-note').click();
     await waitNewEditor(page);
     await page.locator('#title').fill(beta);
-    await page.locator('#body').fill(`# ${beta}\n\nВторая заметка в Projects.`);
+    await fillEditor(page, `# ${beta}\n\nВторая заметка в Projects.`);
     await saveToReading(page);
     await openDrawer(page);
     const first = page.locator(`#drawer-list .note[data-path="${pAlpha}"]`);
@@ -943,7 +967,7 @@ async function treeFlow({ page }) {
     await page.locator('#folder-new-note').click();
     await waitNewEditor(page);
     await page.locator('#title').fill(gamma);
-    await page.locator('#body').fill(`# ${gamma}\n\nВложенная заметка в Sub.`);
+    await fillEditor(page, `# ${gamma}\n\nВложенная заметка в Sub.`);
     await saveToReading(page);
     await openDrawer(page);
     const note = page.locator(`#drawer-list .note[data-path="${pGamma}"]`);
@@ -1025,7 +1049,7 @@ async function rootCreateFlow({ page }) {
     await page.locator('#new-root-note').click();
     await waitNewEditor(page);
     await page.locator('#title').fill(one);
-    await page.locator('#body').fill(`# ${one}\n\nКорневая заметка.`);
+    await fillEditor(page, `# ${one}\n\nКорневая заметка.`);
     await saveToReading(page);
     await openDrawer(page);
     const first = page.locator('#drawer-list .note[data-path="Новая заметка.md"]');
@@ -1041,7 +1065,7 @@ async function rootCreateFlow({ page }) {
     await page.locator('#new-root-note').click();
     await waitNewEditor(page);
     await page.locator('#title').fill(two);
-    await page.locator('#body').fill(`# ${two}\n\nВторая корневая.`);
+    await fillEditor(page, `# ${two}\n\nВторая корневая.`);
     await saveToReading(page);
     await openDrawer(page);
     const second = page.locator('#drawer-list .note[data-path="Новая заметка 2.md"]');
@@ -1069,13 +1093,18 @@ async function noteOps({ page }) {
     await page.locator('#drawer-menu').waitFor({ state: 'visible' });
     const made = await dialogAction(page, () => page.locator('#new-root-folder').click(), { value: 'Work' });
     eq(made.type, 'prompt', 'prompt Work');
+    eq(made.okText, 'Создать папку', 'okText новой папки');
     await page.locator('.folder-row[data-folder="Work"]').waitFor({ state: 'visible' });
+    await page.locator('#drawer-more').click();
+    await page.locator('#drawer-menu').waitFor({ state: 'visible' });
+    await dialogAction(page, () => page.locator('#new-root-folder').click(), { value: 'Archive' });
+    await page.locator('.folder-row[data-folder="Archive"]').waitFor({ state: 'visible' });
     await page.locator('.row-more[data-folder="Work"]').click();
     await page.locator('#folder-menu').waitFor({ state: 'visible' });
     await page.locator('#folder-new-note').click();
     await waitNewEditor(page);
     await page.locator('#title').fill(oldName);
-    await page.locator('#body').fill(body);
+    await fillEditor(page, body);
     await saveToReading(page);
     await openDrawer(page);
     const note = page.locator('#drawer-list .note[data-path="Work/Новая заметка.md"]');
@@ -1094,8 +1123,9 @@ async function noteOps({ page }) {
     eq(info.type, 'prompt', 'тип диалога');
     eq(info.message, 'Новое имя заметки', 'prompt переименования');
     eq(info.defaultValue, 'Новая заметка', 'defaultValue имени файла');
+    eq(info.okText, 'Переименовать', 'okText переименования заметки');
     await page.waitForFunction((t) => document.querySelector('#app .reader h1')?.textContent?.trim() === t, renamed, { timeout: T.action });
-    eq(await page.locator('#body').count(), 0, '#body после rename');
+    eq(await page.locator('#editor-blocks').count(), 0, '#body после rename');
     assert((await text(page, '#app .reader')).includes(body), 'текст заметки пропал после rename');
     await openDrawer(page);
     const nextPath = `Work/${renamed}.md`;
@@ -1109,42 +1139,42 @@ async function noteOps({ page }) {
   await page.keyboard.press('Escape');
   await page.locator('#drawer').waitFor({ state: 'hidden' });
 
-  if (!await step('#more → #move-note: prompt/default «Work»; переместить в несуществующую Archive/Deep, active читается', async () => {
+  if (!await step('#more → #move-note: .ask-list/.ask-radio, выбран Work; выбрать Archive → путь Archive/…; active читается', async () => {
     await page.locator('#more').click();
     await page.locator('#more-menu').waitFor({ state: 'visible' });
-    const info = await dialogAction(page, () => page.locator('#move-note').click(), { value: 'Archive/Deep' });
-    eq(info.type, 'prompt', 'тип диалога');
-    eq(info.message, 'Куда переместить? (папка; пусто — корень)', 'prompt перемещения');
-    eq(info.defaultValue, 'Work', 'defaultValue папки');
+    const info = await dialogAction(page, () => page.locator('#move-note').click(), { value: 'Archive' });
+    eq(info.type, 'choice', 'тип диалога перемещения');
+    eq(info.message, 'Куда переместить?', 'заголовок перемещения');
+    eq(info.defaultValue, 'Work', 'выбранная по умолчанию папка');
+    eq(info.okText, 'Переместить', 'okText перемещения');
+    assert(info.choices.some((c) => c.value === '' && c.label === 'Корень') && info.choices.some((c) => c.value === 'Archive') && info.choices.some((c) => c.value === 'Work' && c.checked), `choices: ${JSON.stringify(info.choices)}`);
     await page.waitForFunction((t) => document.querySelector('#app .reader h1')?.textContent?.trim() === t, renamed, { timeout: T.action });
-    eq(await page.locator('#body').count(), 0, '#body после move');
+    eq(await page.locator('#editor-blocks').count(), 0, '#body после move');
     assert((await text(page, '#app .reader')).includes(body), 'текст заметки пропал после move');
     await openDrawer(page);
-    const nextPath = `Archive/Deep/${renamed}.md`;
+    const nextPath = `Archive/${renamed}.md`;
     const note = page.locator(`#drawer-list .note[data-path="${nextPath}"]`);
     await note.waitFor({ state: 'visible' });
     eq((await note.locator('.note-title').innerText()).trim(), renamed, 'title после move');
     eq(await page.locator('#drawer-list .note.on').getAttribute('data-path'), nextPath, 'activePath после move');
     eq(await page.locator('.folder-row[data-folder="Archive"] .folder-main').getAttribute('aria-expanded'), 'true', 'Archive раскрыта');
-    eq(await page.locator('.folder-row[data-folder="Archive/Deep"] .folder-main').getAttribute('aria-expanded'), 'true', 'Deep раскрыта');
     assert(await page.locator(`#drawer-list .note[data-path="Work/${renamed}.md"]`).count() === 0, 'старый Work-путь остался');
     assert(await page.locator('.folder-row[data-folder="Work"]').isVisible(), 'пустая Work должна остаться видимой');
-    return `${nextPath} · Archive/Deep созданы неявно; пустая Work видна`;
+    return `${nextPath} · выбор папки Archive из .ask-radio; пустая Work видна`;
   })) return;
 
-  await step('reload после move: Renamed читается из Archive/Deep; Archive и Deep раскрыты, Work свёрнута', async () => {
+  await step('reload после move: Renamed читается из Archive; Archive раскрыта, Work свёрнута', async () => {
     await page.reload({ waitUntil: 'load' });
     await page.locator('#app .reader').waitFor({ state: 'visible' });
     eq(await text(page, '#app .reader h1'), renamed, 'h1 после reload');
     assert((await text(page, '#app .reader')).includes(body), 'текст после reload');
     await openDrawer(page);
-    const nextPath = `Archive/Deep/${renamed}.md`;
+    const nextPath = `Archive/${renamed}.md`;
     eq(await page.locator('#drawer-list .note.on').getAttribute('data-path'), nextPath, 'activePath после reload');
     eq((await page.locator('#drawer-list .note.on .note-title').innerText()).trim(), renamed, 'title после reload');
     eq(await page.locator('.folder-row[data-folder="Archive"] .folder-main').getAttribute('aria-expanded'), 'true', 'Archive после reload');
-    eq(await page.locator('.folder-row[data-folder="Archive/Deep"] .folder-main').getAttribute('aria-expanded'), 'true', 'Deep после reload');
     eq(await page.locator('.folder-row[data-folder="Work"] .folder-main').getAttribute('aria-expanded'), 'false', 'Work после reload');
-    return 'Archive/Deep open, Work closed; Renamed активна и читается';
+    return 'Archive open, Work closed; Renamed активна и читается';
   });
 }
 
@@ -1158,7 +1188,13 @@ async function folderOps({ page }) {
     await page.locator('#drawer-menu').waitFor({ state: 'visible' });
     let info = await dialogAction(page, () => page.locator('#new-root-folder').click(), { value: 'Work' });
     eq(info.type, 'prompt', 'prompt Work');
+    eq(info.okText, 'Создать папку', 'okText новой папки Work');
     await page.locator('.folder-row[data-folder="Work"]').waitFor({ state: 'visible' });
+    await page.locator('#drawer-more').click();
+    await page.locator('#drawer-menu').waitFor({ state: 'visible' });
+    info = await dialogAction(page, () => page.locator('#new-root-folder').click(), { value: 'Archive' });
+    eq(info.okText, 'Создать папку', 'okText новой папки Archive');
+    await page.locator('.folder-row[data-folder="Archive"]').waitFor({ state: 'visible' });
     await page.locator('.row-more[data-folder="Work"]').click();
     await page.locator('#folder-menu').waitFor({ state: 'visible' });
     info = await dialogAction(page, () => page.locator('#folder-new-folder').click(), { value: 'Sub' });
@@ -1169,7 +1205,7 @@ async function folderOps({ page }) {
     await page.locator('#folder-new-note').click();
     await waitNewEditor(page);
     await page.locator('#title').fill(title);
-    await page.locator('#body').fill(body);
+    await fillEditor(page, body);
     await saveToReading(page);
     await openDrawer(page);
     const note = page.locator('#drawer-list .note[data-path="Work/Sub/Новая заметка.md"]');
@@ -1186,6 +1222,7 @@ async function folderOps({ page }) {
     eq(info.type, 'prompt', 'тип диалога');
     eq(info.message, 'Новое имя папки', 'prompt переименования папки');
     eq(info.defaultValue, 'Work', 'defaultValue имени папки');
+    eq(info.okText, 'Переименовать', 'okText переименования папки');
     await page.locator('.folder-row[data-folder="Studio/Sub"]').waitFor({ state: 'visible' });
     eq(await page.locator('.folder-row[data-folder="Work"]').count(), 0, 'старая Work осталась');
     const nextPath = 'Studio/Sub/Новая заметка.md';
@@ -1196,19 +1233,21 @@ async function folderOps({ page }) {
     await page.keyboard.press('Escape');
     await page.locator('#drawer').waitFor({ state: 'hidden' });
     eq(await text(page, '#app .reader h1'), title, 'h1 после rename folder');
-    eq(await page.locator('#body').count(), 0, '#body после rename folder');
+    eq(await page.locator('#editor-blocks').count(), 0, '#body после rename folder');
     assert((await text(page, '#app .reader')).includes(body), 'текст после rename folder');
     await openDrawer(page);
     return `${nextPath} · Work→Studio; activePath и expanded обновлены; чтение на месте`;
   })) return;
 
-  if (!await step('#folder-move Studio → «Archive»: prompt/default «», путь Archive/Studio/Sub/…; activePath и expanded переехали', async () => {
+  if (!await step('#folder-move Studio → «Archive»: .ask-list/.ask-radio (Корень выбран), выбрать Archive → путь Archive/Studio/Sub/…; activePath и expanded переехали', async () => {
     await page.locator('.row-more[data-folder="Studio"]').click();
     await page.locator('#folder-menu').waitFor({ state: 'visible' });
     const info = await dialogAction(page, () => page.locator('#folder-move').click(), { value: 'Archive' });
-    eq(info.type, 'prompt', 'тип диалога');
-    eq(info.message, 'Куда переместить папку «Studio»? (папка назначения; пусто — корень)', 'prompt перемещения папки');
-    eq(info.defaultValue, '', 'defaultValue текущего родителя');
+    eq(info.type, 'choice', 'тип диалога перемещения папки');
+    eq(info.message, 'Куда переместить папку «Studio»?', 'заголовок перемещения папки');
+    eq(info.defaultValue, '', 'выбранный по умолчанию Корень');
+    eq(info.okText, 'Переместить', 'okText перемещения папки');
+    assert(info.choices.some((c) => c.value === '' && c.label === 'Корень' && c.checked) && info.choices.some((c) => c.value === 'Archive') && !info.choices.some((c) => c.value === 'Studio' || c.value === 'Studio/Sub'), `choices папки: ${JSON.stringify(info.choices)}`);
     await page.locator('.folder-row[data-folder="Archive/Studio/Sub"]').waitFor({ state: 'visible' });
     const nextPath = 'Archive/Studio/Sub/Новая заметка.md';
     await page.locator(`#drawer-list .note[data-path="${nextPath}"]`).waitFor({ state: 'visible' });
@@ -1283,7 +1322,7 @@ async function deleteFolders({ page }) {
     await page.locator('#folder-new-note').click();
     await waitNewEditor(page);
     await page.locator('#title').fill(boxNote);
-    await page.locator('#body').fill('Текст удаляемой заметки.');
+    await fillEditor(page, 'Текст удаляемой заметки.');
     await saveToReading(page);
     await openDrawer(page);
     const note = page.locator('#drawer-list .note[data-path="Box/Inner/Новая заметка.md"]');
@@ -1338,7 +1377,7 @@ async function deleteFolderToEmpty({ page }) {
     await page.locator('#folder-new-note').click();
     await waitNewEditor(page);
     await page.locator('#title').fill(title);
-    await page.locator('#body').fill('Последняя заметка в единственной папке.');
+    await fillEditor(page, 'Последняя заметка в единственной папке.');
     await saveToReading(page);
     await openDrawer(page);
     await page.locator('#drawer-list .note[data-path="Last/Новая заметка.md"]').waitFor({ state: 'visible' });
@@ -1355,7 +1394,7 @@ async function deleteFolderToEmpty({ page }) {
     await page.locator('#more-menu').waitFor({ state: 'visible' });
     await withConfirm(page, true);
     await page.waitForFunction((t) => document.querySelector('#app .reader h1')?.textContent?.trim() === t, title, { timeout: T.action });
-    eq(await page.locator('#body').count(), 0, '#body после удаления welcome');
+    eq(await page.locator('#editor-blocks').count(), 0, '#body после удаления welcome');
     return `welcome удалена; открыта ${title}`;
   })) return;
 
@@ -1457,9 +1496,9 @@ async function chipsFlow({ page }) {
     await waitNewEditor(page);
     eq(await page.locator('#new-chips').count(), 0, 'плашки после #new-note');
     eq(await page.locator('.reader').count(), 0, '.reader после #new-note');
-    assert(await page.locator('#title').isVisible() && await page.locator('#body').isVisible(), 'редактор не открылся');
+    assert(await page.locator('#title').isVisible() && await page.locator('#editor-blocks').isVisible(), 'редактор не открылся');
     await page.locator('#title').fill(title);
-    await page.locator('#body').fill('Заметка, созданная с плашки «Заметка».');
+    await fillEditor(page, 'Заметка, созданная с плашки «Заметка».');
     await saveToReading(page);
     await page.reload({ waitUntil: 'load' });
     await page.locator('#app .reader').waitFor({ state: 'visible' });
@@ -1472,10 +1511,10 @@ async function chipsFlow({ page }) {
     await page.locator('#new-photo').click();
     eq(await page.locator('#new-input').getAttribute('accept'), 'image/*', 'accept #new-input для Фото');
     await page.setInputFiles('#new-input', { name: 'photo.png', mimeType: 'image/png', buffer: PNG });
-    const embed = page.locator('#editor-embeds .embed[data-embed="attachments/photo.png"]');
+    const embed = page.locator('#editor-blocks .embed[data-embed="attachments/photo.png"]');
     await embed.waitFor({ state: 'visible' });
     await page.waitForFunction(() => {
-      const el = document.querySelector('#editor-embeds .embed[data-embed="attachments/photo.png"]');
+      const el = document.querySelector('#editor-blocks .embed[data-embed="attachments/photo.png"]');
       const img = el?.querySelector('img.embed-media');
       return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.complete && img.naturalWidth > 0;
     }, undefined, { timeout: T.nav });
@@ -1483,9 +1522,9 @@ async function chipsFlow({ page }) {
     eq(await page.locator('.reader').count(), 0, '.reader после вложения из чтения');
     const img = await embed.locator('img.embed-media').evaluate((el) => ({ src: el.src, nw: el.naturalWidth }));
     assert(img.src.startsWith('blob:') && img.nw === 96, `img после #new-photo: ${JSON.stringify(img)}`);
-    const bodyVal = await page.locator('#body').inputValue();
+    const bodyVal = await editorText(page);
     assert(!bodyVal.includes('![[') && bodyVal.includes('Заметка, созданная с плашки'), '#body должен содержать только обычный текст');
-    const focus = await page.evaluate(() => { const b = document.querySelector('#body'); return { id: document.activeElement?.id, end: b.selectionEnd, len: b.value.length }; });
+    const focus = await focusInfo(page);
     eq(focus.id, 'body', 'фокус после вложения из чтения'); eq(focus.end, focus.len, 'курсор в конце #body');
     return 'accept=image/* → редактор; preview img blob: 96×72; #body без токенов, фокус в конце';
   });
@@ -1511,16 +1550,16 @@ async function attachmentsVideo({ page }) {
     eq(await page.locator('#new-chips').count(), 0, 'плашки после #new-video');
     eq(await page.locator('#new-input').getAttribute('accept'), 'video/*', 'accept #new-input');
     await page.setInputFiles('#new-input', { name: 'clip.mp4', mimeType: 'video/mp4', buffer: MP4 });
-    const embed = page.locator('#editor-embeds .embed[data-embed="attachments/clip.mp4"]');
+    const embed = page.locator('#editor-blocks .embed[data-embed="attachments/clip.mp4"]');
     await embed.waitFor({ state: 'visible' });
     await page.waitForFunction(() => {
-      const el = document.querySelector('#editor-embeds .embed[data-embed="attachments/clip.mp4"]');
+      const el = document.querySelector('#editor-blocks .embed[data-embed="attachments/clip.mp4"]');
       const v = el?.querySelector('video.embed-media');
       return el?.dataset.hydrated === '1' && !!v && v.src.startsWith('blob:');
     }, undefined, { timeout: T.nav });
     const video = embed.locator('video.embed-media');
     await page.waitForFunction(() => {
-      const v = document.querySelector('#editor-embeds .embed[data-embed="attachments/clip.mp4"] video.embed-media');
+      const v = document.querySelector('#editor-blocks .embed[data-embed="attachments/clip.mp4"] video.embed-media');
       return !!v && v.readyState >= 1 && Number.isFinite(v.duration) && v.duration > 0;
     }, undefined, { timeout: T.nav });
     const v = await video.evaluate((el) => ({ src: el.src, controls: el.controls, playsInline: el.playsInline, readyState: el.readyState, duration: el.duration }));
@@ -1528,9 +1567,9 @@ async function attachmentsVideo({ page }) {
     assert(v.readyState >= 1 && v.duration > 0, `metadata: ${JSON.stringify(v)}`);
     await page.locator('#title').waitFor({ state: 'visible' });
     eq(await page.locator('.reader').count(), 0, '.reader после вложения из чтения');
-    const plain = await page.locator('#body').inputValue();
+    const plain = await editorText(page);
     assert(plain.includes('Старая заметка v1') && !plain.includes('![[') && !plain.includes('attachments/clip.mp4'), `#body не plain: ${JSON.stringify(plain)}`);
-    const focus = await page.evaluate(() => { const b = document.querySelector('#body'); return { id: document.activeElement?.id, end: b.selectionEnd, len: b.value.length }; });
+    const focus = await focusInfo(page);
     eq(focus.id, 'body', 'фокус #body после вложения из чтения'); eq(focus.end, focus.len, 'курсор в конце #body');
     const db = await idbInspect(page, ['attachments/clip.mp4']);
     eq(db.version, 2, 'версия IndexedDB');
@@ -1611,20 +1650,20 @@ async function attachmentsVideo({ page }) {
     await page.locator('#new-video').click();
     eq(await page.locator('#new-input').getAttribute('accept'), 'video/*', 'accept repeat');
     await page.setInputFiles('#new-input', { name: 'clip.mp4', mimeType: 'video/mp4', buffer: MP4 });
-    const second = page.locator('#editor-embeds .embed[data-embed="attachments/clip-2.mp4"]');
+    const second = page.locator('#editor-blocks .embed[data-embed="attachments/clip-2.mp4"]');
     await second.waitFor({ state: 'visible' });
     await page.locator('#title').waitFor({ state: 'visible' });
     await page.waitForFunction(() => {
-      const all = [...document.querySelectorAll('#editor-embeds .embed[data-embed]')];
+      const all = [...document.querySelectorAll('#editor-blocks .embed[data-embed]')];
       return all.length === 2 && all.every((el) => el.dataset.hydrated === '1' && !!el.querySelector('video.embed-media'));
     }, undefined, { timeout: T.nav });
-    eq(await page.locator('#editor-embeds .embed video.embed-media').count(), 2, 'видео-элементов в редакторе');
-    const srcs = await page.locator('#editor-embeds .embed video.embed-media').evaluateAll((els) => els.map((e) => e.src));
+    eq(await page.locator('#editor-blocks .embed video.embed-media').count(), 2, 'видео-элементов в редакторе');
+    const srcs = await page.locator('#editor-blocks .embed video.embed-media').evaluateAll((els) => els.map((e) => e.src));
     assert(srcs.every((s) => s.startsWith('blob:')) && new Set(srcs).size === 2, `blob: src видео: ${srcs.join(' | ')}`);
-    await page.waitForFunction(() => [...document.querySelectorAll('#editor-embeds .embed video.embed-media')].every((v) => v.readyState >= 1 && Number.isFinite(v.duration) && v.duration > 0), undefined, { timeout: T.nav });
-    const plain = await page.locator('#body').inputValue();
+    await page.waitForFunction(() => [...document.querySelectorAll('#editor-blocks .embed video.embed-media')].every((v) => v.readyState >= 1 && Number.isFinite(v.duration) && v.duration > 0), undefined, { timeout: T.nav });
+    const plain = await editorText(page);
     assert(!plain.includes('![[') && !plain.includes('attachments/'), '#body в редакторе с токенами');
-    const focus = await page.evaluate(() => { const b = document.querySelector('#body'); return { id: document.activeElement?.id, end: b.selectionEnd, len: b.value.length }; });
+    const focus = await focusInfo(page);
     eq(focus.id, 'body', 'фокус #body после повтора'); eq(focus.end, focus.len, 'курсор в конце после повтора');
     const db = await idbInspect(page, ['attachments/clip.mp4', 'attachments/clip-2.mp4']);
     for (const path of ['attachments/clip.mp4', 'attachments/clip-2.mp4']) {
@@ -1661,10 +1700,10 @@ async function editorAttachments({ page }) {
     eq(await page.locator('#attach-input').getAttribute('accept'), 'video/*,image/*', 'accept #attach-input');
     const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: T.action }), page.locator('#attach').click()]);
     await chooser.setFiles({ name: 'photo.png', mimeType: 'image/png', buffer: PNG });
-    const embed = page.locator('#editor-embeds .embed[data-embed="attachments/photo.png"]');
+    const embed = page.locator('#editor-blocks .embed[data-embed="attachments/photo.png"]');
     await embed.waitFor({ state: 'visible' });
     await page.waitForFunction(() => {
-      const el = document.querySelector('#editor-embeds .embed[data-embed="attachments/photo.png"]');
+      const el = document.querySelector('#editor-blocks .embed[data-embed="attachments/photo.png"]');
       const img = el?.querySelector('img.embed-media');
       return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.complete && img.naturalWidth > 0;
     }, undefined, { timeout: T.nav });
@@ -1672,14 +1711,14 @@ async function editorAttachments({ page }) {
     assert(img.src.startsWith('blob:') && img.nw === 96 && img.alt === 'photo.png', `photo img: ${JSON.stringify(img)}`);
     await waitSaved(page);
     assert(await page.locator('#title').isVisible() && await page.locator('.reader').count() === 0, 'редактор сменился на чтение');
-    const plain = await page.locator('#body').inputValue();
+    const plain = await editorText(page);
     eq(plain, body, '#body в редакторе должен быть без embed-токенов');
-    const focus = await page.evaluate(() => { const b = document.querySelector('#body'); return { id: document.activeElement?.id, end: b.selectionEnd, len: b.value.length }; });
+    const focus = await focusInfo(page);
     eq(focus.id, 'body', 'фокус #body после #attach'); eq(focus.end, focus.len, 'курсор в конце #body');
     const db = await idbInspect(page, ['attachments/photo.png']);
     const saved = (db.snapshot?.notes || []).find((n) => n.path !== 'Добро пожаловать.md');
     assert(!!saved && saved.title === title && saved.body.includes('![[attachments/photo.png]]') && saved.body.includes(body), `note.body после #attach: ${JSON.stringify(saved)}`);
-    return `img 96×72 blob: в #editor-embeds; #body plain «${plain}», фокус в конце; note.body с токеном; Blob в IDB`;
+    return `img 96×72 blob: в #editor-blocks; #body plain «${plain}», фокус в конце; note.body с токеном; Blob в IDB`;
   })) return;
 
   if (!await step('#new → #new-file (accept=application/octet-stream) report.txt → .embed-file c href blob: и download; превью в редакторе, #body plain и фокус в конце', async () => {
@@ -1687,20 +1726,20 @@ async function editorAttachments({ page }) {
     await page.locator('#new-file').click();
     eq(await page.locator('#new-input').getAttribute('accept'), 'application/octet-stream', 'accept #new-input для Файла');
     await page.setInputFiles('#new-input', { name: 'report.txt', mimeType: 'text/plain', buffer: textFile });
-    const embed = page.locator('#editor-embeds .embed[data-embed="attachments/report.txt"]');
+    const embed = page.locator('#editor-blocks .embed[data-embed="attachments/report.txt"]');
     await embed.waitFor({ state: 'visible' });
     await page.waitForFunction(() => {
-      const el = document.querySelector('#editor-embeds .embed[data-embed="attachments/report.txt"]');
+      const el = document.querySelector('#editor-blocks .embed[data-embed="attachments/report.txt"]');
       return el?.dataset.hydrated === '1' && !!el.querySelector('a.embed-file');
     }, undefined, { timeout: T.action });
     const link = await embed.locator('a.embed-file').evaluate((el) => ({ href: el.href, download: el.getAttribute('download'), text: el.textContent }));
     assert(link.href.startsWith('blob:') && link.download === 'report.txt' && link.text === 'report.txt', `embed-file: ${JSON.stringify(link)}`);
     await waitSaved(page);
-    eq(await page.locator('#editor-embeds .embed').count(), 2, 'превью в редакторе');
+    eq(await page.locator('#editor-blocks .embed').count(), 2, 'превью в редакторе');
     assert(await page.locator('#title').isVisible() && await page.locator('.reader').count() === 0, 'редактор сменился');
-    const plain = await page.locator('#body').inputValue();
+    const plain = await editorText(page);
     eq(plain, body, '#body после файла должен остаться plain');
-    const focus = await page.evaluate(() => { const b = document.querySelector('#body'); return { id: document.activeElement?.id, end: b.selectionEnd, len: b.value.length }; });
+    const focus = await focusInfo(page);
     eq(focus.id, 'body', 'фокус #body после файла'); eq(focus.end, focus.len, 'курсор в конце после файла');
     return 'accept=application/octet-stream; a.embed-file blob: download=report.txt; 2 embed; #body plain, фокус в конце';
   })) return;
@@ -1708,21 +1747,21 @@ async function editorAttachments({ page }) {
   if (!await step('повтор photo.png через #attach → attachments/photo-2.png; обе img и три embed, заметки не размножились', async () => {
     const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: T.action }), page.locator('#attach').click()]);
     await chooser.setFiles({ name: 'photo.png', mimeType: 'image/png', buffer: PNG });
-    const embed = page.locator('#editor-embeds .embed[data-embed="attachments/photo-2.png"]');
+    const embed = page.locator('#editor-blocks .embed[data-embed="attachments/photo-2.png"]');
     await embed.waitFor({ state: 'visible' });
     await page.waitForFunction(() => {
-      const el = document.querySelector('#editor-embeds .embed[data-embed="attachments/photo-2.png"]');
+      const el = document.querySelector('#editor-blocks .embed[data-embed="attachments/photo-2.png"]');
       const img = el?.querySelector('img.embed-media');
       return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.complete && img.naturalWidth > 0;
     }, undefined, { timeout: T.nav });
     await page.waitForFunction(() => {
-      const imgs = [...document.querySelectorAll('#editor-embeds img.embed-media')];
+      const imgs = [...document.querySelectorAll('#editor-blocks img.embed-media')];
       return imgs.length === 2 && imgs.every((img) => img.complete && img.naturalWidth > 0 && img.src.startsWith('blob:'));
     }, undefined, { timeout: T.action });
-    const imgs = await page.locator('#editor-embeds img.embed-media').evaluateAll((els) => els.map((e) => ({ src: e.src, nw: e.naturalWidth })));
+    const imgs = await page.locator('#editor-blocks img.embed-media').evaluateAll((els) => els.map((e) => ({ src: e.src, nw: e.naturalWidth })));
     assert(imgs.length === 2 && imgs.every((i) => i.nw > 0 && i.src.startsWith('blob:')) && new Set(imgs.map((i) => i.src)).size === 2, `img: ${JSON.stringify(imgs)}`);
-    eq(await page.locator('#editor-embeds .embed').count(), 3, 'embed в редакторе');
-    const bodyValue = await page.locator('#body').inputValue();
+    eq(await page.locator('#editor-blocks .embed').count(), 3, 'embed в редакторе');
+    const bodyValue = await editorText(page);
     assert(bodyValue === body && !bodyValue.includes('![[') && !bodyValue.includes('attachments/'), `#body должен быть plain без дублей: ${JSON.stringify(bodyValue)}`);
     await waitSaved(page);
     const db = await idbInspect(page, ['attachments/photo.png', 'attachments/photo-2.png', 'attachments/report.txt']);
@@ -1744,7 +1783,7 @@ async function editorAttachments({ page }) {
   })) return;
 
   await step('скриншот editor-attachments.png', async () => {
-    await page.locator('#editor-embeds').scrollIntoViewIfNeeded();
+    await page.locator('#editor-blocks').scrollIntoViewIfNeeded();
     return shot(page, 'editor-attachments');
   });
 
@@ -1786,23 +1825,23 @@ async function editTypingRemoveRead({ page }) {
     await page.setInputFiles('#new-input', { name: 'photo.png', mimeType: 'image/png', buffer: PNG });
     await page.locator('#title').waitFor({ state: 'visible' });
     eq(await page.locator('.reader').count(), 0, '.reader после вложения из чтения');
-    const embedEditor = '#editor-embeds .embed[data-embed="attachments/photo.png"]';
+    const embedEditor = '#editor-blocks .embed[data-embed="attachments/photo.png"]';
     await page.locator(embedEditor).waitFor({ state: 'visible' });
     await page.waitForFunction(() => {
-      const el = document.querySelector('#editor-embeds .embed[data-embed="attachments/photo.png"]');
+      const el = document.querySelector('#editor-blocks .embed[data-embed="attachments/photo.png"]');
       const img = el?.querySelector('.embed-body img.embed-media');
       return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.complete && img.naturalWidth > 0;
     }, undefined, { timeout: T.nav });
-    const btn = page.locator('#editor-embeds .embed-remove[data-embed="attachments/photo.png"]');
+    const btn = page.locator('#editor-blocks .embed-remove[data-embed="attachments/photo.png"]');
     await btn.waitFor({ state: 'visible' });
     const info = await btn.evaluate((el) => ({
       tag: el.tagName, aria: el.getAttribute('aria-label'), title: el.getAttribute('title'), svg: !!el.querySelector('svg.ic'), parent: el.parentElement?.classList.contains('embed'),
     }));
     assert(info.tag === 'BUTTON' && info.aria === 'Удалить вложение photo.png' && info.title === 'Удалить вложение' && info.svg && info.parent, `embed-remove: ${JSON.stringify(info)}`);
     eq(await page.locator(`${embedEditor} .embed-body img.embed-media`).count(), 1, '.embed-body с img');
-    const plainValue = await page.locator('#body').inputValue();
+    const plainValue = await editorText(page);
     eq(plainValue, body, '#body после вложения из чтения должен быть plain');
-    const focus = await page.evaluate(() => { const b = document.querySelector('#body'); return { id: document.activeElement?.id, end: b.selectionEnd, len: b.value.length }; });
+    const focus = await focusInfo(page);
     eq(focus.id, 'body', 'фокус #body'); eq(focus.end, focus.len, 'курсор в конце #body');
     return 'editor preview img blob: 96×72; .embed-remove BUTTON aria/title/svg ×; #body plain, фокус в конце';
   })) return;
@@ -1836,24 +1875,24 @@ async function editTypingRemoveRead({ page }) {
     eq(await page.locator('#edit').count(), 0, '#edit в редакторе');
     eq((await page.evaluate(() => [...document.querySelectorAll('#app > .note-top > button')].map((b) => b.id))).join(','), 'menu,attach,save,more', 'шапка редактора');
     eq(await page.locator('.reader').count(), 0, '.reader после #edit');
-    const preview = page.locator('#editor-embeds .embed[data-embed="attachments/photo.png"]');
+    const preview = page.locator('#editor-blocks .embed[data-embed="attachments/photo.png"]');
     await preview.waitFor({ state: 'visible' });
     await page.waitForFunction(() => {
-      const el = document.querySelector('#editor-embeds .embed[data-embed="attachments/photo.png"]');
+      const el = document.querySelector('#editor-blocks .embed[data-embed="attachments/photo.png"]');
       const img = el?.querySelector('.embed-body img.embed-media');
       return !!img && img.src.startsWith('blob:') && img.naturalWidth > 0;
     }, undefined, { timeout: T.nav });
-    assert(await page.locator('#editor-embeds .embed-remove[data-embed="attachments/photo.png"]').isVisible(), '× в #editor-embeds не виден');
+    assert(await page.locator('#editor-blocks .embed-remove[data-embed="attachments/photo.png"]').isVisible(), '× в #editor-blocks не виден');
     return '#edit 44×44 → редактор; #edit нет; превью img + .embed-remove';
   })) return;
 
   if (!await step('скриншот editor-preview-remove.png', async () => {
-    await page.locator('#editor-embeds').scrollIntoViewIfNeeded();
+    await page.locator('#editor-blocks').scrollIntoViewIfNeeded();
     return shot(page, 'editor-preview-remove');
   })) return;
 
   if (!await step('набор текста в #body (pressSequentially после Ctrl+End) → #save → reload: текст и вложение на месте; #edit и × снова в чтении', async () => {
-    const bodyEl = page.locator('#body');
+    const bodyEl = editorAreas(page).last();
     await bodyEl.focus();
     await bodyEl.press('Control+End');
     const before = await bodyEl.inputValue();
@@ -1939,74 +1978,61 @@ async function editorRemoveEmbed({ page }) {
   const before = 'Текст до вложения.';
   const after = 'Текст после вложения.';
   const sourceBody = `${before}\n\n![[attachments/photo.png]]\n\n![[attachments/photo.png|фото]]\n\n${after}`;
-  const btn = '#editor-embeds .embed-remove[data-embed="attachments/photo.png"]';
-  if (!await step('подготовка: photo.png + ручные ![[...]] и |алиас в #body → note.body с 2 вхождениями; ✓→чтение 2 embed; #edit → #body plain без токенов, 1 превью ×', async () => {
+  const btn = '#editor-blocks .embed-remove[data-embed="attachments/photo.png"]';
+  if (!await step('подготовка: текст до/после + #attach photo.png → #editor-blocks: textarea + inline .embed с ×, note.body с токеном', async () => {
     await go(page);
-    await createViaUI(page, title, '');
+    await createViaUI(page, title, `${before}\n\n${after}`);
     const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: T.action }), page.locator('#attach').click()]);
     await chooser.setFiles({ name: 'photo.png', mimeType: 'image/png', buffer: PNG });
     await page.waitForFunction(() => {
-      const el = document.querySelector('#editor-embeds .embed[data-embed="attachments/photo.png"]');
+      const el = document.querySelector('#editor-blocks .embed[data-embed="attachments/photo.png"]');
       const img = el?.querySelector('.embed-body img.embed-media');
       return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.naturalWidth > 0;
     }, undefined, { timeout: T.nav });
-    await page.locator('#body').fill(sourceBody);
-    await waitSaved(page);
-    const saved = ((await idbInspect(page)).snapshot?.notes || []).find((n) => n.title === title);
-    assert(!!saved && saved.body.split('![[attachments/photo.png').length - 1 === 2, `note.body должен иметь 2 вхождения (прямое и alias): ${JSON.stringify(saved)}`);
-    await saveToReading(page);
-    await page.waitForFunction(() => {
-      const els = [...document.querySelectorAll('.reader .embed[data-embed="attachments/photo.png"]')];
-      return els.length === 2 && els.every((el) => el.dataset.hydrated === '1' && !!el.querySelector('.embed-body img.embed-media'));
-    }, undefined, { timeout: T.nav });
-    eq(await page.locator('.reader .embed[data-embed="attachments/photo.png"]').count(), 2, 'embed в чтении');
-    await page.locator('#edit').click();
-    await page.locator('#title').waitFor({ state: 'visible' });
-    eq(await page.locator('#body').inputValue(), `${before}\n\n${after}`, '#body после #edit должен быть plain без токенов/алиаса');
-    await page.waitForFunction(() => {
-      const el = document.querySelector('#editor-embeds .embed[data-embed="attachments/photo.png"]');
-      const img = el?.querySelector('.embed-body img.embed-media');
-      return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:');
-    }, undefined, { timeout: T.nav });
-    eq(await page.locator('#editor-embeds .embed[data-embed]').count(), 1, 'уникальных .embed-превью');
+    eq(await page.locator('#editor-blocks .embed[data-embed]').count(), 1, 'embed-блок в редакторе');
     assert(await page.locator(btn).isVisible(), '× в редакторе не виден');
     assert(await page.locator(`${btn} svg.ic`).count() === 1, 'SVG × в редакторе');
-    return 'note.body: 2 вхождения (прямое + |фото); чтение: 2 embed; редактор: #body plain «до/после», 1 превью .embed с ×';
+    assert(await page.locator('#editor-blocks textarea.edit-text').count() >= 1, 'textarea.edit-text не найден');
+    eq(await editorText(page), `${before}\n\n${after}`, 'текст textarea-блоков');
+    assert(!(await editorText(page)).includes('![['), 'токен виден в textarea');
+    const saved = ((await idbInspect(page)).snapshot?.notes || []).find((n) => n.title === title);
+    assert(!!saved && saved.body.split('![[attachments/photo.png]]').length - 1 === 1 && saved.body.includes(before) && saved.body.includes(after), `note.body после attach: ${JSON.stringify(saved)}`);
+    return '#editor-blocks: textarea «до/после» + .embed[attachments/photo.png] с ×; note.body с 1 токеном';
   })) return;
 
-  if (!await step('× в #editor-embeds → confirm cancel: #body, превью и Blob не меняются', async () => {
+  if (!await step('× в #editor-blocks → confirm cancel: #body, превью и Blob не меняются', async () => {
     const info = await dialogAction(page, () => page.locator(btn).click(), { accept: false });
     eq(info.type, 'confirm', 'тип cancel'); eq(info.message, 'Удалить вложение «photo.png»?', 'confirm cancel');
-    eq(await page.locator('#body').inputValue(), `${before}\n\n${after}`, 'body после cancel');
-    eq(await page.locator('#editor-embeds .embed[data-embed]').count(), 1, 'превью после cancel');
+    eq(await editorText(page), `${before}\n\n${after}`, 'body после cancel');
+    eq(await page.locator('#editor-blocks .embed[data-embed]').count(), 1, 'превью после cancel');
     const db = await idbInspect(page, ['attachments/photo.png']);
     assert(db.blobs['attachments/photo.png']?.ok, 'Blob удалён после cancel');
     const saved = (db.snapshot?.notes || []).find((n) => n.title === title);
-    assert(!!saved && saved.body.split('![[attachments/photo.png').length - 1 === 2, 'note.body изменился после cancel');
-    return 'cancel: #body plain, note.body с обоими вхождениями, превью и Blob на месте';
+    assert(!!saved && saved.body.split('![[attachments/photo.png]]').length - 1 === 1, 'note.body изменился после cancel');
+    return 'cancel: textarea plain, note.body с токеном, .embed и Blob на месте';
   })) return;
 
-  if (!await step('× в #editor-embeds → confirm accept: оба вхождения (включая алиас) убраны из #body, превью скрыто, Blob удалён, редактор остаётся', async () => {
+  if (!await step('× в #editor-blocks → confirm accept: .embed-блок удалён,textarea-блоки склеены, Blob удалён, редактор остаётся', async () => {
     const info = await dialogAction(page, () => page.locator(btn).click(), { accept: true });
     eq(info.type, 'confirm', 'тип accept'); eq(info.message, 'Удалить вложение «photo.png»?', 'confirm accept');
-    await page.waitForFunction(() => !(document.querySelector('#body')?.value || '').includes('attachments/photo.png'), undefined, { timeout: T.action });
-    const value = await page.locator('#body').inputValue();
+    await page.waitForFunction(() => document.querySelectorAll('#editor-blocks .embed[data-embed]').length === 0, undefined, { timeout: T.action });
+    const value = await editorText(page);
     assert(value.includes(before) && value.includes(after), `текст вокруг вложений: ${JSON.stringify(value)}`);
     assert(!value.includes('photo.png') && !value.includes('! [[') && !value.includes('![['), `embed не удалён: ${JSON.stringify(value)}`);
-    eq(value, `${before}\n\n${after}`, '#body после accept');
+    eq(value, `${before}\n\n${after}`, 'textarea после accept');
     await waitSaved(page);
     await page.waitForFunction(() => {
-      const box = document.querySelector('#editor-embeds');
+      const box = document.querySelector('#editor-blocks');
       return !!box && (box.hidden || !box.querySelector('.embed'));
     }, undefined, { timeout: T.action });
-    eq(await page.locator('#editor-embeds .embed[data-embed]').count(), 0, 'превью после accept');
-    eq(await page.locator('#editor-embeds .embed-remove').count(), 0, '× после accept');
-    assert(await page.locator('#title').isVisible() && await page.locator('#body').isVisible() && await page.locator('.reader').count() === 0, 'редактор сменился');
+    eq(await page.locator('#editor-blocks .embed[data-embed]').count(), 0, 'превью после accept');
+    eq(await page.locator('#editor-blocks .embed-remove').count(), 0, '× после accept');
+    assert(await page.locator('#title').isVisible() && await page.locator('#editor-blocks').isVisible() && await page.locator('.reader').count() === 0, 'редактор сменился');
     const db = await idbInspect(page, ['attachments/photo.png']);
     assert(!db.blobs['attachments/photo.png'].ok, `Blob остался: ${JSON.stringify(db.blobs)}`);
     const saved = (db.snapshot?.notes || []).find((n) => n.title === title);
     assert(!!saved && !saved.body.includes('attachments/photo.png') && saved.body.includes(before) && saved.body.includes(after), `note.body после accept: ${JSON.stringify(saved)}`);
-    return 'accept: убраны оба вхождения (включая alias) из note.body, превью пусто, Blob нет, #body plain, редактор остаётся';
+    return 'accept: .embed-блок удалён из #editor-blocks, textarea склеены в «до/после», Blob нет, редактор остаётся';
   })) return;
 
   await step('reload после удаления в редакторе: текст до/после на месте, embed и .embed-remove отсутствуют, #edit виден', async () => {
@@ -2038,7 +2064,7 @@ async function sharedAttachment({ page }) {
     await page.setInputFiles('#new-input', { name: 'shared.png', mimeType: 'image/png', buffer: PNG });
     await page.locator('#title').waitFor({ state: 'visible' });
     await page.waitForFunction((p) => {
-      const el = document.querySelector(`#editor-embeds .embed[data-embed="${p}"]`);
+      const el = document.querySelector(`#editor-blocks .embed[data-embed="${p}"]`);
       const img = el?.querySelector('.embed-body img.embed-media');
       return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.naturalWidth > 0;
     }, path, { timeout: T.nav });
@@ -2049,11 +2075,6 @@ async function sharedAttachment({ page }) {
       return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.naturalWidth > 0;
     }, path, { timeout: T.nav });
     await createViaUI(page, b, bodyB);
-    await page.waitForFunction((p) => {
-      const el = document.querySelector(`#editor-embeds .embed[data-embed="${p}"]`);
-      const img = el?.querySelector('.embed-body img.embed-media');
-      return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.naturalWidth > 0;
-    }, path, { timeout: T.nav });
     await toReading(page);
     await page.waitForFunction((p) => {
       const el = document.querySelector(`.reader .embed[data-embed="${p}"]`);
@@ -2146,11 +2167,11 @@ async function titleReadingRegression({ page }) {
     await page.setInputFiles('#new-input', { name: 'photo.png', mimeType: 'image/png', buffer: PNG });
     await page.locator('#title').waitFor({ state: 'visible' });
     eq(await page.locator('#title').inputValue(), title, '#title после вложения из чтения');
-    eq(await page.locator('#body').inputValue(), body, '#body plain после вложения из чтения');
-    const focus = await page.evaluate(() => { const b = document.querySelector('#body'); return { id: document.activeElement?.id, end: b.selectionEnd, len: b.value.length }; });
+    eq(await editorText(page), body, '#body plain после вложения из чтения');
+    const focus = await focusInfo(page);
     eq(focus.id, 'body', 'фокус #body'); eq(focus.end, focus.len, 'курсор в конце #body');
     await page.waitForFunction(() => {
-      const el = document.querySelector('#editor-embeds .embed[data-embed="attachments/photo.png"]');
+      const el = document.querySelector('#editor-blocks .embed[data-embed="attachments/photo.png"]');
       const img = el?.querySelector('.embed-body img.embed-media');
       return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.naturalWidth > 0;
     }, undefined, { timeout: T.nav });
@@ -2217,7 +2238,7 @@ async function liveNewNote({ page }) {
     await page.locator('#new-note').click();
     await waitNewEditor(page);
     eq(await page.locator('#title').inputValue(), 'Новая заметка', 'title новой заметки');
-    eq(await page.locator('#body').inputValue(), '', '#body новой заметки должен быть пустым');
+    eq(await editorText(page), '', '#body новой заметки должен быть пустым');
     const sel = await page.evaluate(() => {
       const t = document.querySelector('#title'); return { active: document.activeElement?.id, start: t.selectionStart, end: t.selectionEnd, len: t.value.length };
     });
@@ -2242,9 +2263,9 @@ async function liveNewNote({ page }) {
   })) return;
 
   await step('#body plain + автосохранение; .note-sub — сниппет; #save «Готово» → чтение; #edit существующей заметки не автофокусит #title', async () => {
-    await page.locator('#body').fill(body);
+    await fillEditor(page, body);
     await waitSaved(page);
-    eq(await page.locator('#body').inputValue(), body, '#body plain');
+    eq(await editorText(page), body, '#body plain');
     await openDrawer(page);
     eq(await noteTitle(page), title, '.note-title после ввода');
     const sub = (await page.locator('#drawer-list .note.on .note-sub').innerText()).trim();
@@ -2274,13 +2295,13 @@ async function scrollRemoveRead({ page }) {
     const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: T.action }), page.locator('#attach').click()]);
     await chooser.setFiles({ name: 'photo.png', mimeType: 'image/png', buffer: PNG });
     await page.waitForFunction(() => {
-      const el = document.querySelector('#editor-embeds .embed[data-embed="attachments/photo.png"]');
+      const el = document.querySelector('#editor-blocks .embed[data-embed="attachments/photo.png"]');
       const img = el?.querySelector('.embed-body img.embed-media');
       return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.naturalWidth > 0;
     }, undefined, { timeout: T.nav });
-    await page.locator('#body').fill(body);
+    await fillEditor(page, body);
     await waitSaved(page);
-    eq(await page.locator('#body').inputValue(), body, '#body в редакторе без токена');
+    eq(await editorText(page), body, '#body в редакторе без токена');
     await saveToReading(page);
     await page.waitForFunction(() => {
       const el = document.querySelector('.reader .embed[data-embed="attachments/photo.png"]');
@@ -2357,7 +2378,7 @@ async function askModalFlow({ page }) {
     return 'Escape / фон #ask / Enter на #ask-cancel → false, заметка на месте';
   })) return;
 
-  if (!await step('prompt новой папки: #ask-input с «Новая папка» в фокусе и выделен; ОК «ОК».primary; Escape отменяет, ввод+Enter создаёт', async () => {
+  if (!await step('prompt новой папки: #ask-input с «Новая папка» в фокусе и выделен; ОК «Создать папку».primary; Escape отменяет, ввод+Enter создаёт', async () => {
     await openDrawer(page);
     await page.locator('#drawer-more').click();
     await page.locator('#drawer-menu').waitFor({ state: 'visible' });
@@ -2368,7 +2389,7 @@ async function askModalFlow({ page }) {
       return { val: i?.value, active: document.activeElement?.id, start: i?.selectionStart, end: i?.selectionEnd, text: document.querySelector('#ask-text')?.textContent, ok: ok?.textContent?.trim(), primary: ok?.classList.contains('primary'), danger: ok?.classList.contains('danger') };
     });
     eq(p.text, 'Имя новой папки', '#ask-text prompt'); eq(p.val, 'Новая папка', 'defaultValue'); eq(p.active, 'ask-input', 'фокус prompt'); eq(p.start, 0, 'selectionStart'); eq(p.end, 'Новая папка'.length, 'выделен defaultValue');
-    eq(p.ok, 'ОК', 'кнопка OK'); assert(p.primary && !p.danger, 'ОК не .primary');
+    eq(p.ok, 'Создать папку', 'кнопка OK'); assert(p.primary && !p.danger, '«Создать папку» не .primary');
     await page.keyboard.press('Escape');
     await page.locator('#ask').waitFor({ state: 'detached' });
     eq(await page.locator(`.folder-row[data-folder="${folder}"]`).count(), 0, 'папка создана после Escape');
@@ -2380,16 +2401,16 @@ async function askModalFlow({ page }) {
     await page.keyboard.press('Enter');
     await page.locator('#ask').waitFor({ state: 'detached' });
     await page.locator(`.folder-row[data-folder="${folder}"]`).waitFor({ state: 'visible' });
-    return `prompt: default «${p.val}» выделен целиком, ОК primary; Escape → null; «${folder}» + Enter → папка создана`;
+    return `prompt: default «${p.val}» выделен целиком, кнопка «${p.ok}» primary; Escape → null; «${folder}» + Enter → папка создана`;
   })) return;
 
-  await step('prompt перемещения: defaultValue = текущая папка; пустое значение валидно — Enter переносит заметку в корень', async () => {
+  await step('move-note: .ask-list + .ask-radio вместо #ask-input; выбрана текущая папка, «Корень» data-value="" → перенос в корень', async () => {
     await page.locator(`.row-more[data-folder="${folder}"]`).click();
     await page.locator('#folder-menu').waitFor({ state: 'visible' });
     await page.locator('#folder-new-note').click();
     await waitNewEditor(page);
     await page.locator('#title').fill(moveTitle);
-    await page.locator('#body').fill('Текст для переноса в корень.');
+    await fillEditor(page, 'Текст для переноса в корень.');
     await waitSaved(page);
     await saveToReading(page);
     await openDrawer(page);
@@ -2400,10 +2421,19 @@ async function askModalFlow({ page }) {
     await page.locator('#more-menu').waitFor({ state: 'visible' });
     await page.locator('#move-note').click();
     await page.locator('#ask').waitFor({ state: 'visible' });
-    const p = await page.evaluate(() => ({ val: document.querySelector('#ask-input')?.value, text: document.querySelector('#ask-text')?.textContent }));
-    eq(p.text, 'Куда переместить? (папка; пусто — корень)', '#ask-text move'); eq(p.val, folder, 'defaultValue = текущая папка');
-    await page.locator('#ask-input').fill('');
-    eq(await page.locator('#ask-input').inputValue(), '', 'пустое значение #ask-input');
+    const p = await page.evaluate(() => ({
+      text: document.querySelector('#ask-text')?.textContent,
+      input: !!document.querySelector('#ask-input'),
+      list: !!document.querySelector('.ask-list'),
+      ok: document.querySelector('#ask-ok')?.textContent?.trim(),
+      radios: [...document.querySelectorAll('#ask .ask-radio')].map((r) => ({ value: r.dataset.value, label: (r.textContent || '').trim(), checked: r.classList.contains('on'), aria: r.getAttribute('aria-checked') })),
+    }));
+    eq(p.text, 'Куда переместить?', '#ask-text move'); eq(p.input, false, '#ask-input не должно быть'); assert(p.list, '.ask-list не найден'); eq(p.ok, 'Переместить', '#ask-ok');
+    const cur = p.radios.find((r) => r.value === folder); const root = p.radios.find((r) => r.value === '');
+    assert(!!cur && cur.checked && cur.aria === 'true', `текущая папка не выбрана: ${JSON.stringify(p.radios)}`);
+    assert(!!root && root.label === 'Корень' && !root.checked, `radio Корня: ${JSON.stringify(root)}`);
+    await page.locator('#ask .ask-radio[data-value=""]').click();
+    eq(await page.locator('#ask .ask-radio[data-value=""]').getAttribute('aria-checked'), 'true', 'radio Корень выбран');
     await page.keyboard.press('Enter');
     await page.locator('#ask').waitFor({ state: 'detached' });
     await page.waitForFunction((t) => document.querySelector('.reader h1')?.textContent?.trim() === t, moveTitle, { timeout: T.action });
@@ -2414,7 +2444,7 @@ async function askModalFlow({ page }) {
     eq(await page.locator('#drawer-list .note.on').getAttribute('data-path'), 'Новая заметка.md', 'активная после переноса в корень');
     eq(await page.locator(`#drawer-list .note[data-path="${folder}/Новая заметка.md"]`).count(), 0, 'старый путь остался');
     assert(await page.locator(`.folder-row[data-folder="${folder}"]`).isVisible(), 'папка пропала после переноса');
-    return `default «${p.val}»; пусто + Enter → Новая заметка.md в корне, title «${moveTitle}»; папка осталась`;
+    return `.ask-list: ${p.radios.map((r) => `${r.value || '∅'}=${r.label}${r.checked ? '*' : ''}`).join(', ')}; выбор Корня + Enter → Новая заметка.md в корне, title «${moveTitle}»; папка осталась`;
   });
 }
 
@@ -2427,15 +2457,15 @@ async function autoGrowTopScroll({ page }) {
     await openNewChips(page);
     await page.locator('#new-note').click();
     await waitNewEditor(page);
-    const measure = () => page.evaluate(() => { const b = document.querySelector('#body'); const cs = getComputedStyle(b); return { h: b.getBoundingClientRect().height, sh: b.scrollHeight, ch: b.clientHeight, overflow: cs.overflowY, rows: b.getAttribute('rows') }; });
+    const measure = () => page.evaluate(() => { const b = document.querySelector('#editor-blocks textarea.edit-text'); const cs = getComputedStyle(b); return { h: b.getBoundingClientRect().height, sh: b.scrollHeight, ch: b.clientHeight, overflow: cs.overflowY, rows: b.getAttribute('rows') }; });
     const empty = await measure();
     eq(empty.rows, '1', 'rows'); eq(empty.overflow, 'hidden', 'overflow-y');
     assert(empty.h >= 76 && empty.h <= 100, `высота пустого #body: ${empty.h}px`); assert(empty.sh <= empty.ch + 1, `внутренний скролл пустого: ${empty.sh}/${empty.ch}`);
     await page.locator('#title').fill(title);
-    await page.locator('#body').fill(oneLine);
+    await fillEditor(page, oneLine);
     const one = await measure();
     assert(one.h >= 24 && one.h <= 36, `высота однострочного #body: ${one.h}px`); assert(one.sh <= one.ch + 1, `внутренний скролл строки: ${one.sh}/${one.ch}`);
-    await page.locator('#body').fill(paragraphs);
+    await fillEditor(page, paragraphs);
     const long = await measure();
     assert(long.h > 300, `длинный #body не вырос: ${long.h}px`); assert(long.sh <= long.ch + 1, `внутренний скролл длинного: ${long.sh}/${long.ch}`);
     await waitSaved(page);
@@ -2446,17 +2476,18 @@ async function autoGrowTopScroll({ page }) {
     const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: T.action }), page.locator('#attach').click()]);
     await chooser.setFiles({ name: 'photo.png', mimeType: 'image/png', buffer: PNG });
     await page.waitForFunction(() => {
-      const el = document.querySelector('#editor-embeds .embed[data-embed="attachments/photo.png"]');
+      const el = document.querySelector('#editor-blocks .embed[data-embed="attachments/photo.png"]');
       const img = el?.querySelector('.embed-body img.embed-media');
       return el?.dataset.hydrated === '1' && !!img && img.src.startsWith('blob:') && img.complete && img.naturalWidth > 0;
     }, undefined, { timeout: T.nav });
     await page.waitForFunction(() => {
-      const b = document.querySelector('#body'); const e = document.querySelector('#editor-embeds .embed');
-      return !!b && !!e && e.getBoundingClientRect().top - b.getBoundingClientRect().bottom < 40;
+      const e = document.querySelector('#editor-blocks > .embed[data-embed="attachments/photo.png"]'); const b = e?.previousElementSibling;
+      return !!b && b.matches('textarea.edit-text') && e.getBoundingClientRect().top - b.getBoundingClientRect().bottom < 40;
     }, undefined, { timeout: T.nav });
     const g = await page.evaluate(() => {
-      const b = document.querySelector('#body'); const br = b.getBoundingClientRect(); const er = document.querySelector('#editor-embeds .embed').getBoundingClientRect();
-      return { gap: er.top - br.bottom, sh: b.scrollHeight, ch: b.clientHeight, h: br.height, id: document.activeElement?.id, end: b.selectionEnd, len: b.value.length };
+      const e = document.querySelector('#editor-blocks > .embed[data-embed="attachments/photo.png"]'); const b = e?.previousElementSibling;
+      const br = b.getBoundingClientRect(); const er = e.getBoundingClientRect(); const a = document.activeElement; const ok = !!a && !!a.matches && a.matches('#editor-blocks textarea.edit-text');
+      return { gap: er.top - br.bottom, sh: b.scrollHeight, ch: b.clientHeight, h: br.height, id: ok ? 'body' : (a?.id || ''), end: ok ? a.selectionEnd : -1, len: ok ? a.value.length : -1 };
     });
     assert(g.gap >= 0 && g.gap < 40, `gap textarea→embed: ${g.gap}px`); assert(g.sh <= g.ch + 1, `внутренний скролл после attach: ${g.sh}/${g.ch}`);
     eq(g.id, 'body', 'фокус #body после attach'); eq(g.end, g.len, 'курсор в конце #body');
@@ -2656,7 +2687,7 @@ async function runAll() {
 
 function renderMarkdown(r) {
   const lines = [
-    '# Lava Own v0.7.1 — e2e smoke', '',
+    '# Lava Own v0.9 — e2e smoke', '',
     `- Запуск: ${r.startedAt}`, `- Длительность: ${(r.durationMs / 1000).toFixed(2)} с`,
     `- Сборка: ${r.dist}`, `- Итог: PASS ${r.counts.passed} / FAIL ${r.counts.failed}; сценариев PASS ${r.counts.scenariosPassed}/${r.counts.scenarios}`,
     `- Скриншоты: ${r.screenshots.join(', ') || '—'}`, '',
@@ -2691,7 +2722,7 @@ finally {
     const passed = checks.filter((c) => c.ok).length;
     const failed = checks.length - passed;
     const report = {
-      suite: 'Lava Own v0.7.1 e2e smoke', startedAt, durationMs, dist: DIST, base, browser: CHROME,
+      suite: 'Lava Own v0.9 e2e smoke', startedAt, durationMs, dist: DIST, base, browser: CHROME,
       counts: { scenarios: scenarioRuns.length, scenariosPassed: scenarioRuns.filter((s) => s.ok).length, checks: checks.length, passed, failed },
       screenshots: shots.map(rel), scenarios: scenarioRuns, checks,
     };
