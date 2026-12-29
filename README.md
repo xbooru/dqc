@@ -64,7 +64,7 @@ dev-заглушку вместо боевого service worker.
 
 ### e2e
 
-`tests/own-pwa/smoke.mjs` (v0.6.1, ~39 с, 22 сценария / 131 проверка на 390×844 и 1440×900,
+`tests/own-pwa/smoke.mjs` (v0.7, ~54 с, 24 сценария / 139 проверок на 390×844 и 1440×900,
 включая файловый менеджер, плашки «+», вложения и IndexedDB v2; фикстуры — `tests/own-pwa/fixtures/`;
 актуальный отчёт — [docs/own-pwa/QA-REPORT-v0.5.md](docs/own-pwa/QA-REPORT-v0.5.md),
 скриншоты — `tests/own-pwa/screens/`) использует внешний `playwright-core` и установленный
