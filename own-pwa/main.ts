@@ -428,7 +428,39 @@ function closeLayers(): void {
   newMenuOpen = false;
   document.body.classList.remove('new-menu-open');
   syncFab();
+  unsealHistory();
 }
+
+/* Аппаратная «Назад» закрывает верхний оверлей вместо ухода приложения в фон (History API). */
+let historySealed = false;
+let programmaticBack = false;
+
+function sealHistory(): void {
+  if (historySealed) return;
+  historySealed = true;
+  history.pushState({ lava: true }, '');
+}
+
+function unsealHistory(): void {
+  if (!historySealed) return;
+  historySealed = false;
+  programmaticBack = true;
+  history.back();
+}
+
+function closeTopOverlay(): void {
+  if (extOpen) extOpen = false;
+  else if (searchOpen) { searchOpen = false; query = ''; }
+  else if (moreOpen) moreOpen = false;
+  else if (drawerOpen) { drawerOpen = false; kindMenuOpen = false; drawerMenuOpen = false; folderMenu = null; }
+  else if (newMenuOpen) { newMenuOpen = false; document.body.classList.remove('new-menu-open'); syncFab(); }
+  renderLayers();
+}
+
+window.addEventListener('popstate', () => {
+  if (programmaticBack) { programmaticBack = false; return; }
+  if (historySealed) { historySealed = false; closeTopOverlay(); }
+});
 
 function openDrawer(): void {
   drawerOpen = true;
@@ -442,6 +474,7 @@ function openDrawer(): void {
   document.body.classList.remove('new-menu-open');
   syncFab();
   query = '';
+  sealHistory();
   renderLayers();
 }
 
@@ -450,11 +483,13 @@ function closeDrawer(): void {
   kindMenuOpen = false;
   drawerMenuOpen = false;
   folderMenu = null;
+  unsealHistory();
   renderLayers();
 }
 
 function closeMore(): void {
   moreOpen = false;
+  unsealHistory();
   renderLayers();
 }
 
@@ -469,12 +504,14 @@ function openMore(): void {
   newMenuOpen = false;
   document.body.classList.remove('new-menu-open');
   syncFab();
+  sealHistory();
   renderLayers();
 }
 
 function closeSearch(): void {
   searchOpen = false;
   query = '';
+  unsealHistory();
   renderLayers();
 }
 
@@ -490,6 +527,7 @@ function openSearch(): void {
   newMenuOpen = false;
   document.body.classList.remove('new-menu-open');
   syncFab();
+  sealHistory();
   renderLayers();
 }
 
@@ -506,11 +544,13 @@ function openExt(): void {
   document.body.classList.remove('new-menu-open');
   syncFab();
   applyActiveTheme();
+  sealHistory();
   renderLayers();
 }
 
 function closeExt(): void {
   extOpen = false;
+  unsealHistory();
   renderLayers();
 }
 
@@ -540,7 +580,7 @@ function extPanelHtml(): string {
     return `<div class="ext-plugin${info.active ? ' on' : ''}" data-plugin="${esc(id)}">
           <label class="ext-plugin-row">
             <span class="ext-item-main"><span class="ext-name">${esc(name)}</span><span class="ext-version">v${esc(version)}</span></span>
-            <span class="ext-check-text">Вкл</span>
+            <span class="ext-check-text">${info.enabled ? 'Вкл' : 'Выкл'}</span>
             <input class="ext-check" type="checkbox" data-plugin="${esc(id)}" aria-label="Включить плагин ${esc(name)}"${info.enabled ? ' checked' : ''}${blocked ? ' disabled' : ''} />
           </label>
           ${description ? `<div class="ext-desc">${esc(description)}</div>` : ''}
@@ -633,6 +673,7 @@ function closeNewMenu(): void {
   newMenuOpen = false;
   document.body.classList.remove('new-menu-open');
   syncFab();
+  unsealHistory();
   renderLayers();
 }
 
@@ -649,6 +690,7 @@ function toggleNewMenu(): void {
   }
   document.body.classList.toggle('new-menu-open', newMenuOpen);
   syncFab();
+  if (newMenuOpen) sealHistory(); else unsealHistory();
   renderLayers();
 }
 
@@ -1391,7 +1433,7 @@ document.addEventListener('keydown', (event) => {
   if (extOpen) { closeExt(); return; }
   if (newMenuOpen) { closeNewMenu(); return; }
   if (searchOpen) closeSearch();
-  else if (moreOpen) { moreOpen = false; renderLayers(); }
+  else if (moreOpen) { closeMore(); }
   else if (drawerOpen) {
     if (drawerMenuOpen || kindMenuOpen || folderMenu) {
       drawerMenuOpen = false;
