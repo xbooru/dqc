@@ -1,6 +1,8 @@
 import { LavaCore } from '../src/own-core/core';
 import type { Note } from '../src/own-core/model';
 import { IndexedDbStorage } from '../src/own-core/indexedDbStorage';
+import { PluginHost } from '../src/own-core/plugins';
+import { ThemeHost, type ThemeManifest } from '../src/own-core/theme';
 import { renderMarkdown } from './markdown-view';
 import { icons } from './icons';
 import './theme.css';
@@ -18,11 +20,15 @@ const KIND_ICON: Record<Kind, string> = { notes: icons.notes, audio: icons.audio
 const app = document.querySelector<HTMLDivElement>('#app')!;
 const layers = document.querySelector<HTMLDivElement>('#layers')!;
 const core = new LavaCore(new IndexedDbStorage());
+/** Плагины и темы: свои хранилища (БД lava-own-extensions); регистрируются встроенные расширения позже. */
+const plugins = new PluginHost(core);
+const themes = new ThemeHost();
 let activePath: string | null = null;
 let reading = false;
 let drawerOpen = false;
 let moreOpen = false;
 let searchOpen = false;
+let extOpen = false;
 let kindMenuOpen = false;
 let drawerMenuOpen = false;
 let folderMenu: string | null = null;
@@ -42,6 +48,40 @@ let embedDone: Promise<void> = Promise.resolve();
 let focusTitleOnce = false;
 
 const esc = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]!));
+
+/* ───────────────────────── темы и плагины (оболочка) ───────────────────────── */
+
+/** Какие CSS-переменные выставила текущая тема (снимаем их при смене). */
+let appliedThemeVars: string[] = [];
+let appliedThemeId: string | undefined;
+
+/** Токен манифеста → имя CSS-переменной: onAccent → --on-accent, pillActive → --pill-active, bg → --bg. */
+const themeVarName = (token: string) => `--${token.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase()}`;
+
+/** Применить тему: все её цвета → CSS-переменные на <html>; остальное берётся из :root в theme.css. */
+function applyTheme(theme: ThemeManifest): void {
+  const style = document.documentElement.style;
+  for (const name of appliedThemeVars) style.removeProperty(name);
+  appliedThemeVars = [];
+  for (const [token, value] of Object.entries(theme.colors)) {
+    const name = themeVarName(token);
+    style.setProperty(name, value);
+    appliedThemeVars.push(name);
+  }
+  appliedThemeId = theme.id;
+}
+
+/** Применить активную тему, если она уже зарегистрирована (при старте и когда тема появилась позже). */
+function applyActiveTheme(): void {
+  const theme = themes.getActive();
+  if (theme && theme.id !== appliedThemeId) applyTheme(theme);
+}
+
+// Хук для QA и регистрации расширений: списки/состояние живут в самих хостах (БД lava-own-extensions).
+(window as unknown as { __lavaExt: { plugins: PluginHost; themes: ThemeHost; applyActiveTheme: () => void } }).__lavaExt = { plugins, themes, applyActiveTheme };
+
+/** Иконка пункта «Плагины и темы» (ползунки; icons.ts не трогаем). */
+const extIcon = '<svg class="ic" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h8M16 7h4M4 17h4M12 17h8"/><circle cx="14" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>';
 
 /** Скрытый input для плашек «Фото/Видео/Файл» у FAB «+»; accept меняется под выбранный чип. */
 const picker = document.createElement('input');
@@ -381,6 +421,7 @@ function closeLayers(): void {
   drawerOpen = false;
   moreOpen = false;
   searchOpen = false;
+  extOpen = false;
   kindMenuOpen = false;
   drawerMenuOpen = false;
   folderMenu = null;
@@ -393,6 +434,7 @@ function openDrawer(): void {
   drawerOpen = true;
   moreOpen = false;
   searchOpen = false;
+  extOpen = false;
   kindMenuOpen = false;
   drawerMenuOpen = false;
   folderMenu = null;
@@ -420,6 +462,7 @@ function openMore(): void {
   moreOpen = true;
   drawerOpen = false;
   searchOpen = false;
+  extOpen = false;
   kindMenuOpen = false;
   drawerMenuOpen = false;
   folderMenu = null;
@@ -440,6 +483,7 @@ function openSearch(): void {
   searchOpen = true;
   drawerOpen = false;
   moreOpen = false;
+  extOpen = false;
   kindMenuOpen = false;
   drawerMenuOpen = false;
   folderMenu = null;
@@ -447,6 +491,77 @@ function openSearch(): void {
   document.body.classList.remove('new-menu-open');
   syncFab();
   renderLayers();
+}
+
+/** Открыть экран «Плагины и темы» (закрывает остальные слои). */
+function openExt(): void {
+  extOpen = true;
+  drawerOpen = false;
+  moreOpen = false;
+  searchOpen = false;
+  kindMenuOpen = false;
+  drawerMenuOpen = false;
+  folderMenu = null;
+  newMenuOpen = false;
+  document.body.classList.remove('new-menu-open');
+  syncFab();
+  applyActiveTheme();
+  renderLayers();
+}
+
+function closeExt(): void {
+  extOpen = false;
+  renderLayers();
+}
+
+/** Выбор темы: сохранить активную в ThemeHost (БД расширений) → применить → перерисовать панель. */
+async function pickTheme(id: string): Promise<void> {
+  try { await themes.setActive(id); } catch (error) { alert(errorText(error)); return; }
+  applyActiveTheme();
+  renderLayers();
+}
+
+/** Переключатель «Вкл» плагина: ошибка активации/несовместимость остаётся в plugins.list()[i].reason. */
+async function togglePlugin(id: string, on: boolean): Promise<void> {
+  try { if (on) await plugins.enable(id); else await plugins.disable(id); } catch { /* причина уже в info.reason */ }
+  renderLayers();
+}
+
+/** Экран «Плагины и темы»: темы (радио) + плагины (чекбокс «Вкл», причина блокировки, если есть). */
+function extPanelHtml(): string {
+  const activeTheme = themes.getActiveId();
+  const themeRows = themes.list().map((theme) => {
+    const on = theme.id === activeTheme;
+    return `<button class="ext-theme${on ? ' on' : ''}" type="button" role="radio" aria-checked="${on}" data-theme="${esc(theme.id)}"><span class="ext-radio" aria-hidden="true"></span><span class="ext-item-main"><span class="ext-name">${esc(theme.name)}</span><span class="ext-version">v${esc(theme.version)}</span></span></button>`;
+  }).join('');
+  const pluginRows = plugins.list().map((info) => {
+    const { id, name, version, description } = info.manifest;
+    const blocked = !info.enabled && (!!info.reason || !info.compatible);
+    return `<div class="ext-plugin${info.active ? ' on' : ''}" data-plugin="${esc(id)}">
+          <label class="ext-plugin-row">
+            <span class="ext-item-main"><span class="ext-name">${esc(name)}</span><span class="ext-version">v${esc(version)}</span></span>
+            <span class="ext-check-text">Вкл</span>
+            <input class="ext-check" type="checkbox" data-plugin="${esc(id)}" aria-label="Включить плагин ${esc(name)}"${info.enabled ? ' checked' : ''}${blocked ? ' disabled' : ''} />
+          </label>
+          ${description ? `<div class="ext-desc">${esc(description)}</div>` : ''}
+          ${info.reason ? `<div class="ext-reason">${esc(info.reason)}</div>` : ''}
+        </div>`;
+  }).join('');
+  return `<div class="ext-screen" id="ext-panel" role="dialog" aria-modal="true" aria-label="Плагины и темы">
+      <div class="ext-sheet" role="document">
+        <div class="ext-head"><h2 class="ext-heading">Плагины и темы</h2><div class="spacer"></div><button class="icon-btn" id="ext-close" type="button" aria-label="Закрыть" title="Закрыть">${icons.x}</button></div>
+        <div class="ext-body">
+          <section class="ext-section" id="ext-themes" aria-label="Темы">
+            <h3 class="ext-section-title">Темы</h3>
+            ${themeRows ? `<div class="ext-group" role="radiogroup" aria-label="Темы">${themeRows}</div>` : '<div class="ext-empty" id="ext-themes-empty">Тем пока нет</div>'}
+          </section>
+          <section class="ext-section" id="ext-plugins" aria-label="Плагины">
+            <h3 class="ext-section-title">Плагины</h3>
+            ${pluginRows || '<div class="ext-empty" id="ext-plugins-empty">Плагинов пока нет</div>'}
+          </section>
+        </div>
+      </div>
+    </div>`;
 }
 
 type AskOptions = { prompt?: boolean; defaultValue?: string; okText?: string; danger?: boolean; choices?: { value: string; label: string }[] };
@@ -685,10 +800,12 @@ function renderLayers(): void {
         <button class="menu-row" id="rename-note" role="menuitem" data-action="rename">${icons.pencil}<span>Переименовать</span></button>
         <button class="menu-row" id="move-note" role="menuitem" data-action="move">${icons.move}<span>Переместить</span></button>
         <button class="menu-row" id="more-search" role="menuitem" data-action="search">${icons.search}<span>Искать везде</span></button>
+        <button class="menu-row" id="settings-ext" role="menuitem" data-action="settings">${extIcon}<span>Плагины и темы</span></button>
         <div class="menu-sep" role="separator"></div>
         <button class="menu-row danger" id="delete" role="menuitem" data-action="delete">${icons.trash}<span>Удалить файл</span></button>
       </div>`;
   }
+  if (extOpen) html += extPanelHtml();
   if (searchOpen) {
     html += `<div class="search-screen" id="search-screen" role="dialog" aria-modal="true" aria-label="Поиск по заметкам">
         <div class="search-top">
@@ -784,6 +901,12 @@ function bindLayers(): void {
   layers.querySelector('#rename-note')?.addEventListener('click', () => { void renameActiveNote(); });
   layers.querySelector('#move-note')?.addEventListener('click', () => { void moveActiveNote(); });
   layers.querySelector('#more-search')?.addEventListener('click', openSearch);
+  // «Плагины и темы»: открытие из меню «Ещё», закрытие, выбор темы, переключатели плагинов
+  layers.querySelector('#settings-ext')?.addEventListener('click', openExt);
+  layers.querySelector('#ext-close')?.addEventListener('click', closeExt);
+  layers.querySelector('#ext-panel')?.addEventListener('click', (event) => { if (event.target === event.currentTarget) closeExt(); });
+  layers.querySelectorAll<HTMLButtonElement>('.ext-theme[data-theme]').forEach((button) => button.addEventListener('click', () => { void pickTheme(button.dataset.theme!); }));
+  layers.querySelectorAll<HTMLInputElement>('.ext-check[data-plugin]').forEach((box) => box.addEventListener('change', () => { void togglePlugin(box.dataset.plugin!, box.checked); }));
   layers.querySelector('#delete')?.addEventListener('click', () => { void deleteActive(); });
   // Поиск
   const input = layers.querySelector<HTMLInputElement>('#search');
@@ -1265,6 +1388,7 @@ window.addEventListener('scroll', () => {
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
+  if (extOpen) { closeExt(); return; }
   if (newMenuOpen) { closeNewMenu(); return; }
   if (searchOpen) closeSearch();
   else if (moreOpen) { moreOpen = false; renderLayers(); }
@@ -1288,6 +1412,9 @@ const WELCOME = [
 
 void (async () => {
   await core.init();
+  await plugins.init();
+  await themes.init();
+  applyActiveTheme();
   if (core.list().length === 0) await core.create({ path: 'Добро пожаловать.md', title: 'Добро пожаловать', body: WELCOME });
   const first = core.list()[0];
   activePath = first?.path ?? null;
