@@ -105,7 +105,7 @@ body.new-menu-open .fab { z-index: 26; }
 .embed { position: relative; margin: 18px 0; }
 .reader .embed { margin: 20px 0; }
 .embed-media { display: block; width: 100%; max-width: 100%; border-radius: 14px; }
-video.embed-media { max-height: 70vh; background: #000; }
+video.embed-media { height: auto; background: #000; }
 img.embed-media { height: auto; max-height: none; background: var(--pill); }
 audio.embed-media { height: 44px; }
 .embed-missing { padding: 12px 14px; background: var(--pill); border-radius: 12px; color: var(--muted); font-size: 14px; }
